@@ -19542,3 +19542,21 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
   within the goal. Against nginx at 16 connections on 2 cores, 6 rounds
   alternated: the latency of 99 % 63.5 us (57 to 66) against 71.5 (70 to
   82), given an action 64.5.
+  The forms flagged at fixed places swept again over 40 places with the
+  programs built by the compiler of this commit (b035583's against them,
+  alternated): `http textResponse` 8.427 against 8.431 ns, -0.04 % (by
+  place -0.04 %, standard error 0.04, 16 of 40 slower); `strings trim`
+  7.522 against 7.523 ns, -0.01 % (by place -0.01 %, standard error 0.07,
+  14 of 40 slower); `time format` 80.835 against 81.757 ns, -1.13 % (by
+  place -1.12 %, standard error 0.26, 13 of 40 slower). `strings
+  includes.3` +0.26 % in its sweep (standard error 0.25), then -0.27,
+  +0.06, +0.49, +0.03 and +0.38 %: 5 of 6 slower, so the noise of the
+  sweep measured, b035583's programs against themselves, 6 sweeps
+  alternated with 6 more against the new: -0.17, -0.30, +0.16, -0.28,
+  +0.13 and -0.31 % for the same programs, over 240 places 12.494 and
+  12.478 ns, by place -0.11 % (standard error 0.12); against the new
+  +0.09, -0.12, -0.40, +0.38, -0.09 and -0.08 %, and over the 480 places
+  of the 12 sweeps 12.486 against 12.478 ns, by place +0.08 % (standard
+  error 0.08, 159 of 480 slower): within the noise of the sweep. `strings
+  startsWith.8` above. None slower beyond its standard error: no
+  regression against b035583.
