@@ -19532,3 +19532,13 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
   groups http, https, net and unix) or have their runtime moved
   (regexredux, -1.6 %). The tests of isocron-ui on the compiler of the
   commit: its four series green. Checked: the suite on the commit.
+  The measures of the goal again with the compiler of this commit
+  (`d761`), 8 rounds alternated with 0.9.0: a pure function, requests a
+  second (the mean of the first 6) +1.1 to +14.7 %, the latency of 50 %
+  -20.5 to +0.0 %, of 99 % -40.3 to +0.0 %, the CPU time of a request
+  -12.6 to -5.5 %; given an action, requests a second (the mean of the
+  first 6) +1.2 to +20.6 %, the latency of 50 % -32.7 to +1.4 %, of 99 %
+  -39.2 to +2.8 %, the CPU time of a request -11.5 to -4.2 %: every case
+  within the goal. Against nginx at 16 connections on 2 cores, 6 rounds
+  alternated: the latency of 99 % 63.5 us (57 to 66) against 71.5 (70 to
+  82), given an action 64.5.
