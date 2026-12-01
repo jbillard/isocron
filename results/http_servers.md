@@ -108,19 +108,19 @@ then, 1080 KiB now, 96 KiB more than at 16 (D736 to D741: the table of the
 connections grown in place and holding only those with bytes pending, the
 first blocks of a class of a thread taken from a run of 32 by its own
 needs, 16 connections a turn at most). In 8 rounds alternated with 0.9.0,
-nothing beside wrk, with the client of D757: +1.8, +4.7, +8.8 and +12.5 %
+nothing beside wrk, with the client of D757: +1.9, +6.6, +9.3 and +11.6 %
 requests a second with 1, 16, 256 and 1024 connections, the latency of
-50 % 12, 35, 516 us and 2.13 ms against 12, 34, 560 us and 2.40 ms, that
-of 99 % 17, 61.5, 860 us and 3.73 ms against 18, 79.5, 940 us and 4.25 ms,
-as many cores busy, the CPU time of a request 2.7 to 10.4 % lower; given
-an action +0.6, +5.0, +8.9 and +11.3 % requests, the latency of 99 % 18, 62, 848 us and 3.73 ms
-against 18, 89.5, 960 us and 4.32 ms; with 4
-threads on these 2 cores (`ISC_THREADS=4`) +10.7 and +10.9 % requests at
-256 and 1024 connections, the latency of 99 % 8.27 and 9.16 ms against
-8.30 and 9.43 ms (the slices of the system: each loop asks for 100 us while
+50 % 12, 35, 514 us and 2.13 ms against 12, 37, 563 us and 2.41 ms, that
+of 99 % 17, 63.5, 860 us and 3.88 ms against 18, 95.5, 975 us and 4.41 ms,
+as many cores busy, the CPU time of a request 5.7 to 11.2 % lower; given
+an action +1.8, +4.3, +7.3 and +12.7 % requests, the latency of 99 % 17, 62, 870 us and 3.75 ms
+against 18, 79, 940 us and 4.31 ms; with 4
+threads on these 2 cores (`ISC_THREADS=4`) +10.1 and +12.6 % requests at
+256 and 1024 connections, the latency of 99 % 8.27 and 9.19 ms against
+8.28 and 9.40 ms (the slices of the system: each loop asks for 100 us while
 the loops outnumber the processors, D743). Against nginx at 16
-connections, 6 rounds alternated: the latency of 50 % 36.5 against 44.5 us,
-that of 99 % 65 against 71 (given an action 62.5, below nginx at each
+connections, 6 rounds alternated: the latency of 50 % 35 against 43 us,
+that of 99 % 63.5 against 71.5 (given an action 64.5, below nginx at each
 round; D758: the connections watched edge-triggered, each answered in the
 order of its request; 82 against 71 before, D757). In 0.9.0 the kernel gave
 each connection to the listener of one loop by a hash of its addresses
@@ -200,20 +200,21 @@ keep 3.5 to 3.7 of their cores busy, Isocron 3.94. Against 0.9.0 (D732:
 75693, 702499, 796872 and 766015 requests a second, on 3.67 to 3.96 cores;
 4.7 MiB at 1024 connections): 1.4 MiB at 1024 connections, and in 8
 rounds alternated with 0.9.0, nothing beside wrk, with the client of
-D757: +1.2, +24.1, +15.1 and +13.0 % requests a second with 1, 16, 256
-and 1024 connections, the latency of 99 % 17, 29.5, 417 us and 1.80 ms
-against 17, 47, 669 us and 2.11 ms, that of 50 % 12, 17, 238.5 us and 1.02 ms against 12, 21.5, 264.5 us and 1.15 ms, the CPU time of a request
-3.7 to 11.9 % lower; given an action +1.0, +19.4, +14.2 and +12.1 %
-requests, the latency of 50 % 237.5 against 262 us at 256 connections,
-that of 99 % 413.5 against 640 us (with wrk the limit, before D757, 151
+D757: +1.1, +13.5, +14.7 and +14.6 % requests a second with 1, 16, 256
+and 1024 connections, the latency of 99 % 17, 31.5, 420 us and 1.78 ms
+against 17, 43.5, 703 us and 2.08 ms, that of 50 % 12, 17.5, 241 us and 1.01 ms against 12, 22, 265 us and 1.14 ms, the CPU time of a request
+5.5 to 12.6 % lower; given an action +1.2, +20.6, +12.2 and +11.3 %
+requests, the latency of 50 % 236 against 255 us at 256 connections,
+that of 99 % 412 against 649 us (with wrk the limit, before D757, 151
 against 142 us: the shape of wrk's turns, D756). The scheduler now and
 then puts two loops on one processor (a loop kept off its own for a
 moment by a thread of the kernel is taken by the balance made for the
 idle sibling of another core): they stayed there 0.05 to 0.9 s, each
 waiting a tick of 4 ms for the other, the latency of 99 % then 2 to 3.5
-ms, 0.9.0 as often (4 of its 16 rounds at 256 connections above 2.5 ms);
+ms, 0.9.0 as often (4 of its 16 rounds at 256 connections above 2.5 ms
+in one series of 16 rounds, none in the next);
 a loop that finds another loop on its processor now moves to one of its
-processors that has none (D760): 408 to 435 us at each of the 16 rounds.
+processors that has none (D760): 405 to 429 us at each of the 16 rounds.
 And the first request of a connection no longer waits for the kernel to
 grow the table of descriptors of the process (25 to 54 ms at the 64th
 descriptor, the 128th, the 256th: D759): at 256 connections the latency of
