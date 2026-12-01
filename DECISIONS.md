@@ -19310,12 +19310,16 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
   490 ms in 10 s for a processor, the latency of 99 % 1.8 to 3.5 ms; more
   often with the siblings of the server's cores busy (the rest of the
   machine runs there, D757). Rounds with it: D758 10 of 33, D755 4 of 11,
-  0.9.0 2 of 30; each loop bound to a processor of its own (`taskset`
-  from the outside), none in 9 rounds, 0 to 7 % fewer requests a second;
-  not done by the runtime (several servers on one machine would each take
-  the first processors). The medians of 8 rounds within the goal (above).
+  0.9.0 2 of 30 (wrong, D760: the rounds counted by their latency of 99
+  %; by the time the loops waited, 0.9.0 has it as often); each loop
+  bound to a processor of its own (`taskset` from the outside), none in 9
+  rounds, 0 to 7 % fewer requests a second; not done by the runtime
+  (several servers on one machine would each take the first processors).
+  The medians of 8 rounds within the goal (above). Its cause found, and a
+  loop now leaves the processor of another: D760.
   The latency of 99.9 % there, 14 to 42 ms for D755 and D758 alike (0.8
-  to 4 ms for 0.9.0): not a point of the goal, open.
+  to 4 ms for 0.9.0): not a point of the goal, open. Its cause found and
+  removed: D759.
   Checked: the suite (552) and the four series of the tests of isocron-ui
   on the compiler of the commit. The cores at the same requests a second
   (one connection, the 8 rounds alternated): 74823 a second on 0.520
@@ -19346,3 +19350,185 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
   against 43.1 to 58.3), within 3 % in the 2 others; `sha256 hex.32` and
   `sorts sort.i64` +3.7 and +3.1 % in one pass (their binaries the same
   as with D755), not again.
+
+- **D759 — The table of descriptors of a process grown before its
+  connections come: the first request of a connection no longer waits for
+  the kernel (2026-12-01).** D758 left open the latency of 99.9 % on 4
+  cores at 256 connections, 14 to 42 ms against 0.8 to 4 for 0.9.0. Its
+  rounds again: at every one, with or without two loops on a processor,
+  each loop bound to a processor too; its values 4 ms apart (10, 14, 18,
+  22, 26, 30, 34, 42 ms), the latency of 99.99 % 12 ms above each time;
+  0.9.0's of 99.99 % the same 18 to 47 ms. wrk 4.1.0 corrects its
+  latencies for the requests a slow one kept it from sending
+  (`stats_correct`): a response of L adds one at L - I, L - 2 I... (I the
+  mean time between two responses of a connection, 264 us here): one
+  response of 40 ms counts 150 times, between 0 and 40 ms. So a
+  percentile there tells one long wait of many connections. A client
+  written to see it (`ramp.c`: N connections opened at once, a request on
+  each as soon as it is connected, as wrk; one thread) against 0.9.0,
+  0.9.1, D755 and D758, 4 loops on 4 cores: the first response of each of
+  256 connections 25 to 51 ms after its request, for the four (3 rounds);
+  no later one above 5 ms. By the connections (0.9.0 and D758): 1, 4, 16:
+  under 1 ms (one of 2.6); 64: 41 to 52 ms; 256: 83 to 122; 1024: 123 to
+  127 (D758).
+  `strace` of D758 with 64: its 4 loops 54 ms in `accept4`, which gave
+  them the descriptors 64 to 67. The kernel starts the table of
+  descriptors of a process at 64 and doubles it when a descriptor past
+  its end is asked (`expand_fdtable`); when the process has several
+  threads it waits each time for a grace period of RCU
+  (`synchronize_rcu`), and every thread asking for a descriptor past the
+  end waits with it: at the 64th descriptor, the 128th, the 256th... the
+  loops stop accepting and answering. The proof: the same servers started
+  with the table already grown (a descriptor opened at 1000 and closed
+  before `exec`, which keeps the table): the first responses 0.3 to 1.7
+  ms with 64 connections (25 to 29 without) and 0.7 to 4.9 with 256 (51 to
+  109), 0.9.0 and D758 alike. (nginx: a process a worker, a table each,
+  never a wait.)
+  Now the first listener of a process asks for a table of 4096
+  descriptors (`FD_TABLE_FIRST`; the descriptors the process may have,
+  `RLIMIT_NOFILE`, if fewer), and a connection accepted at half the table
+  for twice its room: a descriptor made at the last place and closed (a
+  duplicate of an `eventfd`), by a thread started for it, joined at the
+  next growth. The wait of the kernel is that thread's alone: the others
+  take descriptors in the room there is (`alloc_fd` waits only past the
+  end). Tried first: the growth by the thread of the listener: the first
+  `listen` of a program with threads stayed 40 to 48 ms; and a set of
+  `epoll` rather than an `eventfd`: the test of D743 counted 5 sets while
+  the kernel waited. A table of 4096: 33 KiB of the kernel (not of the
+  process). The thread is joined once it has ended, by the first wait of
+  a server or connection accepted after it (a wait without an end comes
+  back after 100 ms while there is one, `REAP_MS`): joined at the next
+  growth only, a server at rest kept its stack, 168 to 176 KiB of its own
+  memory at rest with 2 threads against 152 to 160 for D758 (220 to 228
+  against 208 with 4); now 160 to 164 (212 to 216: a page or two of the
+  data of the program). (The whole of its memory at rest, 328 to 352 KiB,
+  moved by 200 KiB with the pages of its file the system had at hand: a
+  copy of the program of D758 just made, 520 to 564 KiB.)
+  A test (`server_has_room_for_its_descriptors`, the 3 configurations):
+  `FDSize` of /proc 4096 once the program listens, 8192 with 2100
+  connections, and no more mappings without access (the page under a
+  stack) than threads; without the first growth `room for 64 descriptors
+  once it listens`, without the second `room for 4096 descriptors with
+  2100 connections`, without the thread joined 4 such mappings for 3
+  threads.
+  With the compiler of D759 alone (`machine.sh apply http`, wrk 10 s, the
+  servers alternated): on 4 cores at 256 connections, 6 rounds, the first
+  response of the 256 connections (`ramp`) 1.03 to 1.06 ms at the median
+  (D758 25.7 to 33.8, 0.9.0 25.2 to 45.5), the latency of 99.9 % 433 to
+  4271 us (D758 6.0 to 46.0 ms, 0.9.0 0.8 to 15.2 ms), of 99.99 % 0.47 to
+  7.5 ms (18 to 58, 18 to 39), the longest response 0.7 to 8.3 ms (19 to
+  60, 23 to 44); at 1024 connections, 4 rounds, 99.9 % 1.9 to 5.1 ms (D758
+  20.9 to 60.1, 0.9.0 16.7 to 33.8), the longest 3.1 to 6.1 ms (35 to 72,
+  33 to 208). What is left, 4.1 to 4.3 ms for 99.9 % in 3 rounds of 6:
+  the ticks of two loops on a processor (D760).
+
+- **D760 — Two loops of a server on one processor: the one that finds it
+  leaves; D758's count corrected (2026-12-01).** D758 had the loops of a
+  listener now and then two on a processor for 0.2 to 0.9 s, and counted
+  it in 7 rounds of 25 against 1 of 22 for 0.9.0: wrong, a count of the
+  rounds whose latency of 99 % was above 1.8 ms. By the time the loops
+  waited for a processor (`schedstat`), all the rounds measured with the
+  client of D757 on 4 cores at 256 connections (chains J and J2, `slc`,
+  `pinE`, `pinF`): a loop waited 100 ms or more in 8 rounds of 38 for
+  0.9.0 (21 %) and in 12 of 46 for D755 and D758 (26 %), the wait of all
+  the loops 161 against 178 ms a round at the mean; the latency of 99 %
+  follows it for both (unchanged up to 300 ms, 1.4 to 3.7 ms from 440):
+  0.9.0 has it as much.
+  The scheduler traced (`perf record` of `sched_switch`, `sched_wakeup`
+  and `sched_migrate_task` of the threads of the server, the rounds where
+  a loop waited 100 ms kept: 2 of 7 for D759, 2 of 3 for 0.9.0). Each
+  time: a loop is kept from its processor for a moment by a thread of the
+  kernel (`ksoftirqd`, 15 to 20 times a second on each processor, as
+  often for 0.9.0; `kworker`); 6 us later the balance made for an idle
+  processor it may not run on (8, 9, 10 or 11: the other thread of a core
+  of the server, where `machine.sh apply http` keeps the rest of the
+  machine) takes it, and puts it on the thread of that core it may run on
+  (`LBF_DST_PINNED`, `new_dst_cpu`), where another loop runs. Both always
+  have work: each waits a tick of 4 ms for the other (the latency of 99.9
+  % 4.1 to 4.3 ms, the longest response 8.3) until a later balance parts
+  them, 49 to 404 ms after (0.9.0: 16 to 252 ms; in a round where no loop
+  waited 100 ms, 3 times, parted at the next tick). Not a matter of the
+  server: of a mask that holds one thread of each core while the other
+  works.
+  Now a loop that starts a wait more than `STALL` after its last (about 1
+  ms: its work, a sleep or a time without its processor), and each at its
+  first 64 waits and every 4096th, tells the loops of its listener the
+  processor it is on (`getcpu`, `SharedServer::cpu`, under the lock of
+  the shared listeners) and, when another of them was last seen there,
+  moves to a processor its thread may run on where none was: bound to it
+  (`sched_setaffinity`), then given back its processors. Loops that
+  outnumber their processors tell theirs and stay. Tried first: only the
+  loops no more than their processors told theirs: a thread bound for a
+  moment to one processor counted its loops as too many for good and
+  never told its own (the test below, 3 runs of 3 failing).
+  A test (`loops_leave_a_shared_processor`): 4 loops on 4 processors, one
+  bound to the processor of another, woken by a request, then given back
+  the 4: after a request on each connection each loop on a processor of
+  its own, 3 times; without the move `two loops still on a processor`.
+  (Its requests one after the other at once, the test failed in the pass
+  of glibc of the suite 558, the only failure of its 180 runs: under the
+  load of the other tests the scheduler moves a loop as it wakes, and a
+  loop woken less than `STALL` after its last wait does not look. Its
+  requests 5 ms apart: green in the three passes.)
+  On 4 cores at 256 connections, 12 rounds, D759, D760 and 0.9.0
+  alternated: the wait of the loops a round 4 to 13 ms (D759 4 to 806, 6
+  rounds of 100 ms or more; 0.9.0 4 to 948, 3 rounds), the latency of 99
+  % 411 to 508 us (D759 412 to 2500, 0.9.0 561 to 3130), of 99.9 % 431 to
+  772 us, the median 437 (D759 433 to 4291, 2554; 0.9.0 823 to 21216,
+  1955), of 99.99 % 0.45 to 3.9 ms (0.48 to 7.7; 14.7 to 51.4), the
+  longest response 0.7 to 4.5 ms (1.0 to 8.4; 19 to 56), 954 thousand
+  requests a second (954; 840). A loop taken to the processor of another
+  now waits one tick there, once.
+  With both (the compiler of this commit), the servers alternated with
+  0.9.0: on 4 cores at 256 connections, 6 rounds, the first response of
+  the 256 connections 1.03 to 1.05 ms at the median (0.9.0 29 to 66), the
+  latency of 99 % 413 to 429 us (527 to 751), of 99.9 % 433 to 462 us
+  (0.9 to 8.1 ms), of 99.99 % 0.45 to 3.8 ms (27 to 40), the longest
+  response 0.6 to 8.3 ms (31 to 44); at 1024 connections, 4 rounds, 99 %
+  1.84 to 1.87 ms (2.05 to 2.22), 99.9 % 1.95 to 2.03 ms (2.3 to 26.8),
+  99.99 % 3.0 to 5.0 ms (18 to 39), the longest 5.3 to 9.4 ms (22 to 41).
+  On 2 cores at 16 connections against nginx, 6 rounds (a calculation of
+  the owner of the machine began during the last two, both servers
+  alike): the latency of 99 % 61 to 67 us, the median 65, against 68 to
+  81, 71, below nginx at each round (given an action 56 to 66, 62.5).
+  The measures of the goal (the client of D757), 8 rounds alternated with
+  0.9.0, with the compiler before the thread that grows the table was
+  joined (`d760`): a pure function, requests a second (the mean of the
+  first 6) +1.2 to +24.1 %, the latency of 50 % -20.9 to +2.9 %, of 99 %
+  -37.7 to +0.0 %, the CPU time of a request -11.9 to -2.7 %; given an
+  action +0.6 to +19.4 %, -34.5 to +4.5 %, -35.4 to +0.0 %, -11.0 to -2.2
+  %: every case within the goal. On 4 cores at 256 connections the latency
+  of 99 % 408 to 435 us at each of the 16 rounds (0.9.0 517 to 3620, 4
+  rounds above 2.5 ms). The cores at the same requests a second (one
+  connection): 75692 a second on 0.518 cores against 73561 a second on
+  0.550 cores for 0.9.0 on 2 cores, 75051 a second on 0.526 cores against
+  75028 a second on 0.546 cores on 4. The compiler of this commit (the
+  thread joined, `d761`) against that one, 4 rounds alternated, a pure
+  function, the 12 cases: requests -2.3 to +4.5 %, the latency of 99 %
+  -7.9 to +0.8 %; with 4 threads on 2 cores at 256 connections its rounds
+  were disturbed on the siblings of the server for both (up to 93 % of
+  them busy), measured again over 8 rounds: 468 against 468 thousand
+  requests a second, the latency of 50 % 263 against 263 us, of 99 % 8.27
+  against 8.27 ms. Memory (`measure.sh`, the compiler of this commit):
+  from 16 to 1024 connections 98 bytes a connection on 2 cores (an action
+  102), 248 on 4 (293), 337 and 313 with 4 threads on 2 cores (2 rounds).
+  results/http_servers.md measured again. `bench/regress.py` against
+  b035583 with the compiler of this commit: the programs and their peaks
+  without regression (nbody -5.0 %, regexredux -1.6 %, the others within 1
+  %); of the forms of the primitives 10 flagged in a first pass and 5 in a
+  second of 21 runs. At both, as with D758: `http textResponse` +7.9 and
+  +8.2 %, `strings trim` +6.1 and +6.6 %, `time format` +3.8 and +4.0 %;
+  their sweeps over 40 places stand (-0.06, -0.13 and -1.12 %, D758): the
+  programs of the sweeps built by this compiler are those of D758's byte
+  for byte (10 of 10 for each, `join`, `ioError.message`, `headerOf` and
+  `padStart` too). `strings includes.3` +4.8 % in the second pass: -0.46 %
+  over its places (D754), its programs the same too. `strings
+  startsWith.8` +5.6 and +3.0 %, not flagged with D758 (the same program):
+  swept over 40 places, 1.806 against 1.809 ns, -0.18 % (by place -0.13 %,
+  standard error 0.52, 22 of 40 slower). `startsWith.1`, `padStart`,
+  `bytes`, `sys env`, `ioError.message` and `unix mapShared` (+3.1 to +5.1
+  %) in the first pass only. Of the 31 programs of the regressions 23 are
+  the same byte for byte as with D758; the 8 others hold the server (the
+  groups http, https, net and unix) or have their runtime moved
+  (regexredux, -1.6 %). The tests of isocron-ui on the compiler of the
+  commit: its four series green. Checked: the suite on the commit.

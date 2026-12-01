@@ -596,6 +596,99 @@ fn server_closes_a_connection_ended_with_its_request() {
     }
 }
 
+/// A server of a test, killed when the test ends, by a panic too.
+struct Server(Option<std::process::Child>);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if let Some(c) = &mut self.0 {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+/// D759: the table of descriptors of a process that listens has room for
+/// its connections before they come (`FDSize` of /proc). The kernel starts
+/// it at 64 and doubles it when a descriptor past its end is asked, each
+/// time with a wait of a grace period of RCU, in a process of several
+/// threads, for every thread asking for one: the loops of a server stayed
+/// 25 to 54 ms in `accept4` at the 64th descriptor, the 128th, the 256th.
+/// Now 4096 once the process listens (or the descriptors it may have, if
+/// fewer), then twice the room once half is taken, by a thread of its own:
+/// 8192 with 2100 connections.
+#[test]
+fn server_has_room_for_its_descriptors() {
+    use std::io::{BufRead, BufReader};
+    let bin = compile(include_str!("data/std_http_many.isc"), "std_http_fdroom");
+    let field = |file: String, name: &str, at: usize| -> usize {
+        let t = std::fs::read_to_string(&file).unwrap();
+        let l = t.lines().find(|l| l.starts_with(name)).unwrap_or_else(|| panic!("no {} in {}", name, file));
+        l[name.len()..].split_whitespace().nth(at).and_then(|v| v.parse().ok()).unwrap_or(usize::MAX)
+    };
+    for (mode, threads) in [("pure", "1"), ("pure", "4"), ("action", "1")] {
+        let mut child = std::process::Command::new(&bin)
+            .args(["1", mode])
+            .env("ISC_THREADS", threads)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let pid = child.id();
+        let mut server = Server(Some(child));
+        let mut line = String::new();
+        out.read_line(&mut line).unwrap();
+        let port: u16 = line.trim().parse().unwrap_or_else(|_| panic!("{}: no port: {:?}", mode, line));
+        let limit = field(format!("/proc/{}/limits", pid), "Max open files", 0);
+        let size = || field(format!("/proc/{}/status", pid), "FDSize:", 0);
+        // (grown by a thread of its own: the listener does not wait for it)
+        let grown = |want: usize, when: &str| {
+            let start = std::time::Instant::now();
+            while size() < want {
+                assert!(start.elapsed() < std::time::Duration::from_secs(30), "{} on {} threads: room for {} descriptors {} (it may have {})", mode, threads, size(), when, limit);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        grown(limit.min(4096), "once it listens");
+        // the thread that grew it joined, its stack given back: as many
+        // mappings without access (the page under a stack) as threads, as
+        // before it (not with glibc's threads, whose stacks glibc keeps,
+        // nor under the checking allocator, which has such pages of its own)
+        if std::env::var("ISC_ALLOC").is_err() {
+            let start = std::time::Instant::now();
+            loop {
+                let threads = std::fs::read_dir(format!("/proc/{}/task", pid)).unwrap().count();
+                let guards = std::fs::read_to_string(format!("/proc/{}/maps", pid)).unwrap().lines().filter(|l| l.split_whitespace().nth(1) == Some("---p")).count();
+                if guards <= threads {
+                    break;
+                }
+                assert!(start.elapsed() < std::time::Duration::from_secs(30), "{} on {} threads: {} mappings without access for {} threads: the stack of the thread that grew the table kept", mode, threads, guards, threads);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+        // (2100 connections, where the process and this test may have them)
+        let mine = field("/proc/self/limits".to_string(), "Max open files", 0);
+        let mut conns = Vec::new();
+        if limit >= 8192 && mine >= 4096 {
+            for i in 0..2100 {
+                conns.push(std::net::TcpStream::connect(("127.0.0.1", port)).unwrap_or_else(|e| panic!("{} on {} threads: connection {}: {}", mode, threads, i, e)));
+            }
+            grown(8192, "with 2100 connections");
+        }
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(std::time::Duration::from_secs(20))).unwrap();
+        write!(s, "GET /a?room HTTP/1.1\r\nHost: t\r\n\r\n").unwrap();
+        let a = read_response(&mut BufReader::new(s));
+        assert_eq!((a.0, a.2), (200, b"/a room".to_vec()), "{} on {} threads", mode, threads);
+        let o = server.0.take().unwrap().wait_with_output().unwrap();
+        let mut rest = String::new();
+        std::io::Read::read_to_string(&mut out, &mut rest).unwrap();
+        assert_eq!((o.status.code(), rest.as_str()), (Some(0), "done\n"), "{} on {} threads: {}", mode, threads, String::from_utf8_lossy(&o.stderr));
+        drop(conns);
+    }
+}
+
 /// D352: a handler that is an action (`serveOn`, D386): it prints each
 /// request and reads a file, the requests of one connection answered one at
 /// a time in their order; a pure function where an action is expected;
@@ -886,6 +979,101 @@ fn crowded_loops_ask_short_slices() {
             assert_eq!(slices.iter().filter(|&&s| s == 100_000).count(), short, "{:?} on {}: slices {:?}", bin, set, slices);
         }
     }
+}
+
+/// The processor each thread of the process `pid` but its first last ran
+/// on (the 39th field of its `stat`), by thread.
+fn processors_of_threads(pid: u32) -> Vec<(u32, usize)> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(format!("/proc/{}/task", pid)).unwrap().flatten() {
+        let tid: u32 = e.file_name().to_string_lossy().parse().unwrap();
+        let stat = std::fs::read_to_string(e.path().join("stat")).unwrap_or_default();
+        // (after the name, in parentheses: the fields from the 3rd)
+        if let Some(cpu) = stat.rsplit_once(')').and_then(|(_, r)| r.split_whitespace().nth(36)).and_then(|v| v.parse().ok()) {
+            if tid != pid {
+                out.push((tid, cpu));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// D760: 4 loops on 4 processors, one moved by force onto the processor of
+/// another (bound to it, then given back the 4): after a request on each
+/// connection, each loop on a processor of its own again. A loop that
+/// wakes looks whether another loop of its listener was last seen on its
+/// processor, and moves to one of its processors where none was; the
+/// scheduler leaves two loops that both stay busy on one processor for
+/// 0.05 to 0.9 s, each waiting a tick for the other. Without it the loop
+/// moved stays where it was put.
+#[test]
+fn loops_leave_a_shared_processor() {
+    let allowed = std::fs::read_to_string("/proc/self/status").unwrap();
+    let list = allowed.lines().find(|l| l.starts_with("Cpus_allowed_list:")).unwrap().split_whitespace().nth(1).unwrap().to_string();
+    let mut cpus: Vec<usize> = Vec::new();
+    for part in list.split(',') {
+        let (a, b): (usize, usize) = part.split_once('-').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap())).unwrap_or_else(|| (part.parse().unwrap(), part.parse().unwrap()));
+        cpus.extend(a..=b);
+    }
+    if cpus.len() < 4 {
+        return;
+    }
+    let bin = compile(include_str!("data/std_http_serve_loops.isc"), "std_http_shared_processor");
+    let four = format!("{},{},{},{}", cpus[0], cpus[1], cpus[2], cpus[3]);
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let child = std::process::Command::new("taskset").args(["-c", &four]).arg(&bin).arg(port.to_string()).env("ISC_THREADS", "4").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    let pid = child.id();
+    let _server = Server(Some(child));
+    let start = std::time::Instant::now();
+    // (4 loops, and the thread that grows the table of descriptors ended)
+    while listeners_of(port) < 1 || listener_watches(pid).len() < 4 || processors_of_threads(pid).len() != 4 {
+        assert!(start.elapsed() < std::time::Duration::from_secs(60), "no server: {:?}", processors_of_threads(pid));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let mut conns: Vec<_> = (0..12).map(|_| std::net::TcpStream::connect(("127.0.0.1", port)).unwrap()).collect();
+    // (a request on each connection, 5 ms apart: a loop looks at its
+    // processor when it wakes more than about 1 ms after its last wait)
+    let mut ask = |round: usize| {
+        for (i, s) in conns.iter_mut().enumerate() {
+            s.set_read_timeout(Some(std::time::Duration::from_secs(60))).unwrap();
+            write!(s, "GET /c{}.{} HTTP/1.1\r\nHost: test\r\n\r\n", round, i).unwrap();
+            let (status, _, _) = read_response(&mut std::io::BufReader::new(s.try_clone().unwrap()));
+            assert_eq!(status, 200, "request {} of round {}", i, round);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    ask(0);
+    let distinct = |v: &[(u32, usize)]| (0..v.len()).all(|i| (0..i).all(|j| v[i].1 != v[j].1));
+    for turn in 1..=3 {
+        // a loop onto the processor of another: bound to it and woken by a
+        // request (a thread that sleeps moves when it wakes), then given
+        // back the 4 processors
+        let before = processors_of_threads(pid);
+        let (a, _) = before[turn % 4];
+        let (_, to) = before[(turn + 1) % 4];
+        let set = |list: &str| assert!(std::process::Command::new("taskset").args(["-pc", list, &a.to_string()]).stdout(std::process::Stdio::null()).status().unwrap().success());
+        set(&to.to_string());
+        ask(turn * 1000);
+        let bound = processors_of_threads(pid);
+        assert!(bound.contains(&(a, to)), "turn {}: the thread {} not on the processor {}: {:?}", turn, a, to, bound);
+        set(&four);
+        // each loop woken: one that finds another on its processor leaves
+        // it (under the load of other tests a loop may be moved again as
+        // it wakes: asked until each has a processor)
+        let start = std::time::Instant::now();
+        let mut round = 1;
+        loop {
+            ask(turn * 1000 + round);
+            let after = processors_of_threads(pid);
+            if distinct(&after) {
+                break;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(20), "turn {}: two loops still on a processor: {:?} (the thread {} was put on {}, from {:?})", turn, after, a, to, before);
+            round += 1;
+        }
+    }
+    drop(conns);
 }
 
 /// D395: `headerOf` compares the names byte by byte, the case of ASCII

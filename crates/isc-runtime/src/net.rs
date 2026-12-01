@@ -199,9 +199,11 @@ struct ServerState<F: Copy> {
 /// without one (D755), whether its loops are no more than
 /// its processors (0: not yet known, 1: yes, 2: no) and its waits since it
 /// was counted, whether its thread asked for a short slice of time
-/// (`CROWDED_SLICE`).
+/// (`CROWDED_SLICE`), the counter of the processor when its last wait began
+/// (D760).
 #[derive(Default)]
 struct Wake {
+    seen: u64,
     last: u64,
     busy: u64,
     skip: u32,
@@ -518,12 +520,15 @@ mod imp {
 
     /// A server on a handle of a shared listener: its set of `epoll`, its
     /// load (`ServerState::load`, in its own block, freed after the server
-    /// leaves this list), the connections given to it not yet adopted.
+    /// leaves this list), the connections given to it not yet adopted, the
+    /// processor its loop was last seen on (`leave_shared_cpu`;
+    /// `usize::MAX`: not known).
     struct SharedServer {
         handle: c_int,
         ep: c_int,
         load: *const core::sync::atomic::AtomicUsize,
         given: alloc::vec::Vec<c_int>,
+        cpu: usize,
     }
 
     /// The number in a set of `epoll` of a connection given to its server by
@@ -580,7 +585,7 @@ mod imp {
         let (l, ep, load) = (st.listener, st.ep, &*st.load as *const core::sync::atomic::AtomicUsize);
         with_shared(|list| {
             if let Some(e) = list.iter_mut().find(|e| e.handles.contains(&l)) {
-                e.servers.push(SharedServer { handle: l, ep, load, given: alloc::vec::Vec::new() });
+                e.servers.push(SharedServer { handle: l, ep, load, given: alloc::vec::Vec::new(), cpu: usize::MAX });
             }
         });
     }
@@ -641,6 +646,149 @@ mod imp {
         })
     }
 
+    // ----- the table of descriptors of the process (D759)
+
+    const SYS_PRLIMIT64: usize = 302;
+    const RLIMIT_NOFILE: usize = 7;
+    const SYS_EVENTFD2: usize = 290;
+    const EFD_CLOEXEC: usize = 0o2000000;
+
+    /// The descriptors the table of the process has room for once it
+    /// listens (D759). The kernel starts a table at 64 and doubles it when a
+    /// descriptor past its end is asked; in a process of several threads it
+    /// waits each time for a grace period of RCU (`expand_fdtable`,
+    /// `synchronize_rcu`), and every thread asking for a descriptor past
+    /// the end waits with it: the 4 loops of a server given 64 connections
+    /// at once stayed 54 ms in `accept4` (the descriptors 64 to 67), again
+    /// at 128 and 256; the first request of each of 256 connections opened
+    /// at once was answered 26 to 109 ms late (0.9.0 the same), 0.4 to 4.9
+    /// ms with the table grown before the program started. (nginx: a
+    /// process a worker, a table each, no wait.) A table of 4096: 33 KiB of
+    /// the kernel.
+    const FD_TABLE_FIRST: usize = 4096;
+
+    /// The room of the table of descriptors as this runtime knows it (0:
+    /// the process has no listener yet; `FD_TABLE_START`: the kernel's;
+    /// `usize::MAX`: not to be grown).
+    static FD_TABLE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+    const FD_TABLE_START: usize = 64;
+    /// Whether a thread is growing the table (`grow_fd_room`).
+    static FD_GROWING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    /// The last thread that grew it, joined before the next.
+    static FD_GROWER: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+    /// The descriptors the process may have open (`RLIMIT_NOFILE`; 0 when
+    /// not known).
+    fn fd_limit() -> usize {
+        let mut lim = [0u64; 2];
+        // SAFETY: `prlimit64(0, RLIMIT_NOFILE, null, lim)` writes 16 bytes
+        // at `lim`, of this frame
+        if unsafe { syscall6(SYS_PRLIMIT64, 0, RLIMIT_NOFILE, 0, lim.as_mut_ptr() as usize, 0, 0) } < 0 {
+            return 0;
+        }
+        lim[0].min(1 << 30) as usize
+    }
+
+    /// The table of descriptors grown to hold `n`: a descriptor made at
+    /// `n - 1` and closed (the kernel grows the table for it, and never
+    /// shrinks it), a duplicate of an `eventfd` made for it (the smallest
+    /// object a descriptor names); false when it could not be.
+    fn grow_fd_table(n: usize) -> bool {
+        let e = call_ints(SYS_EVENTFD2, 0, EFD_CLOEXEC, 0);
+        if e < 0 {
+            return false;
+        }
+        let d = call_ints(SYS_FCNTL, e as usize, F_DUPFD_CLOEXEC, n - 1);
+        if d >= 0 {
+            linux::close(d as c_int);
+        }
+        linux::close(e as c_int);
+        d >= 0
+    }
+
+    /// Room for the connections of a listener in the table of descriptors,
+    /// asked with the first listener of the process (`FD_TABLE_FIRST`, at
+    /// most the descriptors it may have), before any connection waits.
+    fn first_fd_room() {
+        use core::sync::atomic::Ordering::Relaxed;
+        if FD_TABLE.compare_exchange(0, FD_TABLE_START, Relaxed, Relaxed).is_ok() {
+            grow_fd_room();
+        }
+    }
+
+    /// After the connection `c` was accepted: more room asked once half the
+    /// table of descriptors is taken.
+    fn keep_fd_room(c: isize) {
+        reap_fd_grower();
+        let table = FD_TABLE.load(core::sync::atomic::Ordering::Relaxed);
+        if table != 0 && c as usize >= table / 2 {
+            grow_fd_room();
+        }
+    }
+
+    /// A thread started that grows the table of descriptors, to
+    /// `FD_TABLE_FIRST` then to twice its room, unless one is at it. The
+    /// wait of the kernel is that thread's alone (40 to 48 ms for the
+    /// thread of a first `listen` otherwise): the others take descriptors
+    /// in the room there is.
+    fn grow_fd_room() {
+        use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+        if FD_GROWING.swap(true, Acquire) {
+            return;
+        }
+        let table = FD_TABLE.load(Relaxed);
+        let n = if table < FD_TABLE_FIRST { FD_TABLE_FIRST } else { table.saturating_mul(2) }.min(fd_limit());
+        let prev = FD_GROWER.swap(0, Relaxed);
+        if prev != 0 {
+            (crate::process::os().join)(prev);
+        }
+        // (nothing more to have, or no thread: never asked again)
+        let h = if n > table { (crate::process::os().spawn)(64 << 10, fd_grower, n as *mut c_void) } else { 0 };
+        if h == 0 {
+            FD_TABLE.store(usize::MAX, Relaxed);
+            FD_GROWING.store(false, Release);
+            return;
+        }
+        FD_GROWER.store(h, Release);
+    }
+
+    /// How long a wait without an end sleeps at most while the thread that
+    /// grew the table of descriptors is to be joined (ms).
+    const REAP_MS: isize = 100;
+
+    /// The thread that grew the table of descriptors joined once it has
+    /// ended, its stack given back (a server at rest kept 16 KiB of it
+    /// until its next growth: 344 to 356 KiB against 328 to 340 with 2
+    /// threads): by the first wait of a server or connection accepted
+    /// after it (`REAP_MS`).
+    fn reap_fd_grower() {
+        use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+        // (not while it grows the table, nor while another thread joins it
+        // or starts one)
+        if FD_GROWER.load(Relaxed) == 0 || FD_GROWING.swap(true, Acquire) {
+            return;
+        }
+        let h = FD_GROWER.swap(0, Relaxed);
+        if h != 0 {
+            (crate::process::os().join)(h);
+        }
+        FD_GROWING.store(false, Release);
+    }
+
+    /// The thread of `grow_fd_room`: the table grown to hold `n`.
+    extern "C" fn fd_grower(n: *mut c_void) -> *mut c_void {
+        use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+        let n = n as usize;
+        FD_TABLE.store(if grow_fd_table(n) { n } else { usize::MAX }, Relaxed);
+        // (its handle stored by the thread that made it, for the next
+        // growth to join this thread)
+        while FD_GROWER.load(Acquire) == 0 {
+            core::hint::spin_loop();
+        }
+        FD_GROWING.store(false, Release);
+        core::ptr::null_mut()
+    }
+
     /// A socket listening on the address `addr` (the bytes of a
     /// `sockaddr`), reusable at once, or a code.
     fn open_listener(addr: &[u8], family: u16) -> Result<c_int, i64> {
@@ -657,6 +805,7 @@ mod imp {
             linux::close(fd as c_int);
             return Err(net_code(r));
         }
+        first_fd_room();
         Ok(fd as c_int)
     }
 
@@ -699,6 +848,9 @@ mod imp {
         // SAFETY: the kernel writes at most `len` bytes (28) at `addr`, and
         // their length at `len`, both of this frame
         let r = again(|| unsafe { syscall6(SYS_ACCEPT4, l as usize, addr.as_mut_ptr() as usize, &mut len as *mut u32 as usize, SOCK_CLOEXEC, 0, 0) });
+        if r >= 0 {
+            keep_fd_room(r);
+        }
         (r, addr)
     }
 
@@ -1146,6 +1298,14 @@ mod imp {
         if !st.wake.sliced && !spin_allowed(st) {
             ask_short_slice(st);
         }
+        reap_fd_grower();
+        // a turn of `STALL` or more (its work, a sleep, or a time without
+        // its processor): the loop looks whether another shares it
+        let now = counter();
+        if st.shared && st.wake.seen != 0 && now.wrapping_sub(st.wake.seen) > STALL {
+            leave_shared_cpu(st);
+        }
+        st.wake.seen = now;
         let empty = || IscArray { ptr: empty_bytes(), len: 0 };
         let max = max.clamp(1, 1 << 24) as usize;
         let mut evs = [EpollEvent { events: 0, data: 0 }; WAIT_EVENTS];
@@ -1204,11 +1364,15 @@ mod imp {
                 n = try_before_sleep(st, &mut evs);
             }
             first = false;
+            // (a wait without an end comes back after `REAP_MS` while the
+            // thread that grew the table of descriptors is to be joined)
+            let reap = left < 0 && FD_GROWER.load(core::sync::atomic::Ordering::Relaxed) != 0;
             if n == 0 {
                 let before = counter();
+                let sleep = if reap { REAP_MS } else { left };
                 // SAFETY: the kernel writes at most WAIT_EVENTS events at `evs`, of this
                 // frame
-                n = again(|| unsafe { syscall6(SYS_EPOLL_WAIT, st.ep as usize, evs.as_mut_ptr() as usize, WAIT_EVENTS, left as usize, 0, 0) });
+                n = again(|| unsafe { syscall6(SYS_EPOLL_WAIT, st.ep as usize, evs.as_mut_ptr() as usize, WAIT_EVENTS, sleep as usize, 0, 0) });
                 // a wait left without a try whose events came within the
                 // time of a try: a try would have found them, the tries
                 // taken again (a loop that its clients keep busy, whose
@@ -1222,6 +1386,10 @@ mod imp {
             if n < 0 {
                 st.keep_scratch((ids, lens, data));
                 return WaitOut { ids: empty(), lens: empty(), data: empty(), code: net_code(n) };
+            }
+            if reap && n == 0 {
+                reap_fd_grower();
+                continue;
             }
             read_ready(st, &evs[..n as usize], max, &mut ids, &mut lens, &mut data);
             if !ids.is_empty() || n == 0 || left == 0 {
@@ -1267,8 +1435,82 @@ mod imp {
             let cpus = crate::cpu_count();
             let loops = if st.shared { with_shared(|list| list.iter().find(|e| e.handles.contains(&l)).map_or(1, |e| e.servers.len())) } else { 1 };
             st.wake.allowed = if loops <= cpus { 1 } else { 2 };
+            // (its processor told to the other loops, and left if shared)
+            if st.shared {
+                leave_shared_cpu(st);
+            }
         }
         st.wake.allowed == 1
+    }
+
+    const SYS_SCHED_SETAFFINITY: usize = 203;
+    const SYS_GETCPU: usize = 309;
+
+    /// The turn of a loop (from the start of a wait to the start of the
+    /// next, in counts of the processor: about 1 ms) from which it looks
+    /// whether another loop of its listener is on its processor (D760).
+    const STALL: u64 = 3_000_000;
+
+    /// The processor of the calling thread (`usize::MAX`: not known).
+    fn current_cpu() -> usize {
+        let mut cpu: u32 = 0;
+        // SAFETY: `getcpu(cpu, null, null)` writes 4 bytes at `cpu`, of this
+        // frame
+        if unsafe { syscall6(SYS_GETCPU, &mut cpu as *mut u32 as usize, 0, 0, 0, 0, 0) } < 0 {
+            return usize::MAX;
+        }
+        cpu as usize
+    }
+
+    /// The processor of the loop of `st` told to the loops of its listener
+    /// and, when another of them was last seen on it, the loop moved to a
+    /// processor its thread may run on where none was (D760): bound to it,
+    /// then given back the processors it had. The loops of a listener, no
+    /// more than its processors, each keep one busy; the scheduler now and
+    /// then puts one on the processor of another and leaves them there for
+    /// 0.05 to 0.9 s, each waiting a tick of 4 ms for the other: a loop
+    /// kept from its processor by a thread of the kernel (`ksoftirqd`,
+    /// `kworker`) is taken by the balance made for an idle processor it may
+    /// not run on (the other thread of a core), and put on the thread of
+    /// that core it may run on, whatever runs there (`LBF_DST_PINNED`).
+    fn leave_shared_cpu(st: &ServerState<c_int>) {
+        let cpu = current_cpu();
+        if cpu == usize::MAX {
+            return;
+        }
+        let l = st.listener;
+        // (more loops than processors: told, but none to move to)
+        let crowded = st.wake.allowed == 2;
+        let mut mask = [0u8; 128];
+        let to = with_shared(|list| {
+            let e = list.iter_mut().find(|e| e.handles.contains(&l))?;
+            let me = e.servers.iter().position(|s| s.handle == l)?;
+            e.servers[me].cpu = cpu;
+            if crowded || !e.servers.iter().enumerate().any(|(i, s)| i != me && s.cpu == cpu) {
+                return None;
+            }
+            // SAFETY: the kernel writes at most `mask.len()` bytes at `mask`
+            let n = unsafe { crate::linux::sched_getaffinity(0, mask.len(), mask.as_mut_ptr()) };
+            if n <= 0 {
+                return None;
+            }
+            let n = n as usize;
+            let free = (0..n * 8).find(|&c| mask[c / 8] >> (c % 8) & 1 == 1 && !e.servers.iter().any(|s| s.cpu == c))?;
+            // (taken here, under the lock: the other loop of the processor
+            // left sees this one gone)
+            e.servers[me].cpu = free;
+            Some((free, n))
+        });
+        let Some((free, n)) = to else { return };
+        let mut one = [0u8; 128];
+        one[free / 8] = 1 << (free % 8);
+        // SAFETY: `sched_setaffinity(0, n, mask)` reads `n` bytes (128 at
+        // most) at each mask, of this frame
+        unsafe {
+            if syscall6(SYS_SCHED_SETAFFINITY, 0, n, one.as_ptr() as usize, 0, 0, 0) >= 0 {
+                syscall6(SYS_SCHED_SETAFFINITY, 0, n, mask.as_ptr() as usize, 0, 0, 0);
+            }
+        }
     }
 
     /// The events a server finds by waits that do not sleep before it
@@ -1328,6 +1570,7 @@ mod imp {
                     if c < 0 {
                         break;
                     }
+                    keep_fd_room(c);
                     set_option(c, IPPROTO_TCP, TCP_NODELAY, 1);
                     // (to the loop of the listener that has the fewest
                     // connections, D739; a server of TLS keeps its own: its

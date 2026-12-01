@@ -30,6 +30,23 @@ D754, D755).
   connection just answered could pass ahead of those waiting). On 2 cores
   at 16 connections the latency of 99 % 59 to 70 us against 80 to 125 for
   0.9.0, the median of 6 rounds 61 us against nginx's 71 (D758).
+- The first request of a connection no longer waits for the kernel: a
+  process with threads waited for a grace period of RCU each time its
+  table of descriptors doubled (at the 64th descriptor, the 128th, the
+  256th...), its loops 25 to 54 ms in `accept4`, the first response of
+  each of 256 connections opened at once 26 to 34 ms after its request
+  (0.9.0: 25 to 66). The table now has room for 4096 descriptors once the
+  program listens, then twice the room once half is taken, grown by a
+  thread of its own. On 4 cores at 256 connections the latency of 99.9 %
+  of the requests 0.43 to 0.46 ms against 0.9 to 8.1 for 0.9.0, the
+  longest response 0.6 to 8.3 ms against 31 to 44 (D759, D760).
+- Two loops of a server that the scheduler put on one processor part at
+  once: a loop that finds another loop of its listener on its processor
+  moves to one of its processors where none is. They stayed together for
+  0.05 to 0.9 s, each waiting a tick of 4 ms for the other, the latency
+  of 99 % 2 to 3.5 ms in such a round (0.9.0 the same); in 12 rounds on 4
+  cores at 256 connections, 411 to 508 us against 561 to 3130 for 0.9.0
+  (D760).
 
 ## 0.9.1 — 2026-11-23
 
