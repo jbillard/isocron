@@ -19560,3 +19560,26 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
   error 0.08, 159 of 480 slower): within the noise of the sweep. `strings
   startsWith.8` above. None slower beyond its standard error: no
   regression against b035583.
+  Corrected after the suite 563 (the commit of results/http_servers.md
+  alone): `loops_leave_a_shared_processor` failed once in its pass of the
+  checking allocator, two loops left on a processor for 20 s, after 12
+  passes green in the suites 559 to 562. The cause: a thread bound for a
+  moment to one processor during its first 64 waits (the test binds one at
+  each of its 3 turns) counts its loops as more than its processors for
+  good (`Wake::allowed`, then its short slice, D743, after which it is not
+  counted again); such a loop told its processor but never moved, and two
+  of them put on one processor by the scheduler, under the load of other
+  tests, stayed. Now a loop moves whatever it counted: it reads the
+  processors of its thread when another loop was seen on its own, and
+  moves if one of them has no loop (loops that outnumber them find none).
+  The test with a task always busy on each of the 4 processors of the
+  server, 12 runs: 7 failed before, none now; the file of the tests green
+  in the three passes. Against the compiler before (`d761`), 6 rounds
+  alternated, with 4 threads on 2 cores (the loops that outnumber their
+  processors, the only ones the change reaches) at 16 connections:
+  requests +1.0 %, the latency of 50 % +2.8 %, of 99 % +1.5 %; 256
+  connections: requests -1.1 %, the latency of 50 % +0.0 %, of 99 % +0.1
+  %; 1024 connections: requests +0.4 %, the latency of 50 % +0.0 %, of 99
+  % -0.1 %; 256 connections on 4 cores: requests -0.4 %, the latency of 50
+  % +0.0 %, of 99 % +0.2 %. The tests of isocron-ui on the compiler of the
+  commit: its four series green.

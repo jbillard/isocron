@@ -1479,22 +1479,32 @@ mod imp {
             return;
         }
         let l = st.listener;
-        // (more loops than processors: told, but none to move to)
-        let crowded = st.wake.allowed == 2;
-        let mut mask = [0u8; 128];
-        let to = with_shared(|list| {
+        // told, and whether another loop of the listener was last seen there
+        let shared = with_shared(|list| {
             let e = list.iter_mut().find(|e| e.handles.contains(&l))?;
             let me = e.servers.iter().position(|s| s.handle == l)?;
             e.servers[me].cpu = cpu;
-            if crowded || !e.servers.iter().enumerate().any(|(i, s)| i != me && s.cpu == cpu) {
+            Some(e.servers.iter().enumerate().any(|(i, s)| i != me && s.cpu == cpu))
+        });
+        if shared != Some(true) {
+            return;
+        }
+        // (the processors of the thread read outside the lock; loops that
+        // outnumber them find none without a loop and stay)
+        let mut mask = [0u8; 128];
+        // SAFETY: the kernel writes at most `mask.len()` bytes at `mask`
+        let n = unsafe { crate::linux::sched_getaffinity(0, mask.len(), mask.as_mut_ptr()) };
+        if n <= 0 {
+            return;
+        }
+        let n = n as usize;
+        let to = with_shared(|list| {
+            let e = list.iter_mut().find(|e| e.handles.contains(&l))?;
+            let me = e.servers.iter().position(|s| s.handle == l)?;
+            // (the other may have left meanwhile)
+            if !e.servers.iter().enumerate().any(|(i, s)| i != me && s.cpu == cpu) {
                 return None;
             }
-            // SAFETY: the kernel writes at most `mask.len()` bytes at `mask`
-            let n = unsafe { crate::linux::sched_getaffinity(0, mask.len(), mask.as_mut_ptr()) };
-            if n <= 0 {
-                return None;
-            }
-            let n = n as usize;
             let free = (0..n * 8).find(|&c| mask[c / 8] >> (c % 8) & 1 == 1 && !e.servers.iter().any(|s| s.cpu == c))?;
             // (taken here, under the lock: the other loop of the processor
             // left sees this one gone)
