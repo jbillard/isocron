@@ -475,6 +475,10 @@ pub enum SysOp {
     /// shares its port with the other ones of the program (`SO_REUSEPORT`,
     /// D374: the kernel shares the connections out); Linux only
     ListenShared,
+    /// `sysPortFree(address, port) => code` (D767): 0 when a listener may
+    /// take the port of the address, found by a socket bound to it that
+    /// never listens (no connection can come to it), closed at once
+    PortFree,
     /// `sysResolve(host) => [addresses, code]`: the resolver of Windows
     /// (Linux: the module resolves, code 7)
     Resolve,
@@ -604,7 +608,7 @@ pub enum SysOp {
 }
 
 impl SysOp {
-    pub const ALL: [SysOp; 67] = [
+    pub const ALL: [SysOp; 68] = [
         SysOp::Getenv,
         SysOp::Environ,
         SysOp::Stat,
@@ -630,6 +634,7 @@ impl SysOp {
         SysOp::Platform,
         SysOp::Threads,
         SysOp::ListenShared,
+        SysOp::PortFree,
         SysOp::Resolve,
         SysOp::Shutdown,
         SysOp::ServerOpen,
@@ -751,6 +756,7 @@ impl SysOp {
                     | SysOp::SetTimeout
                     | SysOp::LocalPort
                     | SysOp::ListenShared
+                    | SysOp::PortFree
                     | SysOp::UdpQuery
                     | SysOp::Resolve
                     | SysOp::Shutdown
@@ -792,6 +798,7 @@ impl SysOp {
             SysOp::Platform => "sysPlatform",
             SysOp::Threads => "sysThreads",
             SysOp::ListenShared => "sysListenShared",
+            SysOp::PortFree => "sysPortFree",
             SysOp::Resolve => "sysResolve",
             SysOp::Shutdown => "sysShutdown",
             SysOp::ServerOpen => "sysServerOpen",

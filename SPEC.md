@@ -74,7 +74,7 @@ La syntaxe reprend celle de TypeScript (D148) : accolades, `;` obligatoires, `co
 - Littéraux : entiers `42`, `0xFF`, `1_000_000` ; flottants `3.14`, `1e-9` ; booléens `true`, `false` ; chaînes `"..."` ou `'...'` ; gabarits `` `n = ${n}` `` (D150), sur plusieurs lignes si besoin ; entiers de taille quelconque `123n`, `0xffn` (`bigint`, D156) ; expressions régulières `/source/drapeaux` (D157), là où une expression commence (au début, après `return` ou après tout signe sauf `)`, `]`, `}` et la fin d'un gabarit ; ailleurs `/` est la division), drapeaux parmi `g`, `i`, `m`, `s`, `u`. Le type des littéraux numériques est fixé par le contexte (section 4).
 - Suffixes de type facultatifs : `42u8`, `1.0f32`.
 - Un opérateur entre parenthèses est une fonction : `(+)`, `(*)`, `(&&)`.
-- Mots réservés : `function`, `action`, `declare`, `type`, `const`, `return`, `if`, `else`, `match`, `import`, `export`, `true`, `false`, `size`, `with`, `parallel`. `let`, `var` et `fn` sont réservés pour donner un message clair.
+- Mots réservés : `function`, `action`, `declare`, `type`, `const`, `return`, `if`, `else`, `match`, `import`, `export`, `true`, `false`, `size`, `with`. `let`, `var` et `fn` sont réservés pour donner un message clair.
 - Décorateurs : `@requireNoAlloc`, `@requireFused`, `@requireTail`, `@allowReassoc`, `@cold`, `@noInline`, placés avant `function`. `@requireTail`, `@requireNoAlloc`, `@cold` et `@noInline` se placent aussi avant `action` (D605) ; les deux autres portent sur les valeurs d'une fonction et sont refusés sur une action.
 
 ### Grammaire (EBNF)
@@ -331,7 +331,7 @@ Une boucle s'exécute sur le thread qui l'atteint. Elle n'est partagée entre le
 const rows = parallel map(iota(n), (i) => sum(map(iota(n), (j) => a(i, j) * u[j])));
 ```
 
-- **Ce que le mot couvre** : les primitives de tableaux et les opérations élément par élément écrites entre le mot et la fin de son expression, et les fonctions de la bibliothèque standard appelées là (`sum`, `dot`, `mean`…), qui sont des boucles au même titre. `parallel` est un opérateur préfixe, de la priorité de `-` unaire : `parallel a + b` ne couvre que `a` ; écrire `parallel (a + b)`.
+- **Ce que le mot couvre** : les primitives de tableaux et les opérations élément par élément écrites entre le mot et la fin de son expression, et les fonctions de la bibliothèque standard appelées là (`sum`, `dot`, `mean`…), qui sont des boucles au même titre. `parallel` est un opérateur préfixe, de la priorité de `-` unaire : `parallel a + b` ne couvre que `a` ; écrire `parallel (a + b)`. Ce n'est le mot que devant une expression (suivi d'un nom ou d'une parenthèse) : partout ailleurs `parallel` est un nom comme un autre, qu'une valeur peut porter (D766) ; une fonction ne peut pas s'appeler ainsi.
 - **Ce qu'il ne couvre pas** : le corps d'une fonction du programme appelée dans `e`. Une fonction décide pour ses propres boucles, là où elles sont écrites ; `parallel f(x)` ne change rien à celles de `f`.
 - **Boucles imbriquées** : dans une boucle partagée, chaque élément est calculé par un thread ; les boucles écrites à l'intérieur s'exécutent sur ce thread, et celles qui sont elles-mêmes dans le `parallel` sont offertes aux threads libres.
 - **Fusion** : une boucle écrite dans un `parallel` reste partagée quand elle est fusionnée avec une boucle qui la lit (`const ys = parallel map(x, f)` puis `sum(ys)` : une seule boucle, partagée).

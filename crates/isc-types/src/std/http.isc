@@ -1052,20 +1052,23 @@ export action serveServer(s: net.Server, handler: action (Request) => Response, 
 // new connection given to the loop that has the fewest (D739), the
 // requests of two loops at the same time, as the actions of `mapParallel`
 // (D373, D385); one loop under Windows, with one thread or for the port 0. A port that another socket listens to is
-// refused first by a listener of its own (`AlreadyExists`): a second
-// server, of this program or another, never shares it
+// refused first (`AlreadyExists`): a second server, of this program or
+// another, never shares it. It is found free by a socket that never listens
+// (`sysPortFree`, D767: a listener closed before the loops took theirs reset
+// the connections that came to it, the first request of a server now and then)
 export action serve(port: i64, handler: action (Request) => Response): Result<void, IoError> {
     const k = sysThreads();
-    return match (net.listen("0.0.0.0", port)) {
-        Ok(l) => {
-            if (k <= 1 || port == 0 || sysPlatform() != 0) {
-                return serveOn(l, handler, 0);
-            }
-            net.closeListener(l);
-            return firstError(mapParallel(iota(k), (i) => serveShared(port, handler)), 0);
-        },
-        Err(e) => Err(e),
-    };
+    if (k <= 1 || port == 0 || sysPlatform() != 0) {
+        return match (net.listen("0.0.0.0", port)) {
+            Ok(l) => serveOn(l, handler, 0),
+            Err(e) => Err(e),
+        };
+    }
+    const code = sysPortFree("0.0.0.0", port);
+    if (code != 0) {
+        return Err(ioError(code, `0.0.0.0:${port}`));
+    }
+    return firstError(mapParallel(iota(k), (i) => serveShared(port, handler)), 0);
 }
 
 // one of the loops of `serve` (D374), on a handle of the listener of `port`

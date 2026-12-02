@@ -191,7 +191,7 @@ fn prim_by_name(name: &str) -> Option<Prim> {
         "toFixed" => Prim::ToFixed,
         "readStdin" => Prim::ReadStdin,
         "readStdinText" => Prim::ReadStdinText,
-        "parallel" => Prim::Parallel,
+        "$parallel" => Prim::Parallel,
         "readStdinLines" => Prim::ReadStdinLines,
         "argsort" => Prim::ArgSort,
         "Number" => Prim::JsNumber,
@@ -2742,6 +2742,7 @@ impl<'g> FnCx<'g> {
             }
             SysOp::Platform | SysOp::Threads => (vec![], i64t.clone()),
             SysOp::ListenShared => (vec![Ty::Str, i64t.clone()], Ty::Tuple(vec![Ty::Handle(Handle::Listener), i64t.clone()])),
+            SysOp::PortFree => (vec![Ty::Str, i64t.clone()], i64t.clone()),
             SysOp::Resolve => (vec![Ty::Str], Ty::Tuple(vec![exist(self, Ty::Str), i64t.clone()])),
             // the module `unix` (D632)
             SysOp::UnixConnect => (vec![Ty::Str], Ty::Tuple(vec![Ty::Handle(Handle::Conn), i64t.clone()])),
@@ -5161,6 +5162,32 @@ fn outline_large(fns: &[TFn], mut called: Vec<bool>, main: FnId) -> Vec<bool> {
             let c = copies(f, &callers, &called, main, &mut memo);
             if (sz[f] > INLINE_LIMIT || (sz[f] >= COPY_MIN && c >= 2 && sz[f].saturating_mul(c) > COPY_LIMIT)) && pick.is_none_or(|p| sz[f] < sz[p]) {
                 pick = Some(f);
+            }
+        }
+        // (D765) no function compiled above the limit while a function it
+        // inlines can be called instead: `main`, and a function called for
+        // its size, held whatever they inlined (a function of 20 nodes that
+        // inlined 22795: its code was never done, LLVM working on a function
+        // of 36000 lines). The largest function inlined in it, through
+        // those it inlines, one a turn
+        if pick.is_none() {
+            for g in (0..n).filter(|&g| reached[g] && (g == main || called[g]) && sz[g] > INLINE_LIMIT) {
+                let mut seen = vec![false; n];
+                let mut todo: Vec<FnId> = calls[g].clone();
+                let mut best: Option<FnId> = None;
+                while let Some(f) = todo.pop() {
+                    if called[f] || std::mem::replace(&mut seen[f], true) {
+                        continue;
+                    }
+                    if eligible[f] && sz[f] >= COPY_MIN && best.is_none_or(|b| sz[f] > sz[b]) {
+                        best = Some(f);
+                    }
+                    todo.extend(calls[f].iter().copied());
+                }
+                if best.is_some() {
+                    pick = best;
+                    break;
+                }
             }
         }
         match pick {

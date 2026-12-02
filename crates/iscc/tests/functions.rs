@@ -1122,3 +1122,38 @@ fn functions_returned_by_lambdas() {
 ";
     agree(src, "fn_returned_by_lambdas", &[], "[1, 2, 3, 4]\n[100, 101, 102, 103]\n[0, 9, 18, 27]\n[1, 0, 3, 2]\n");
 }
+
+/// D765: a function compiled for its size holds no more than the limit of
+/// D336 while a function it inlines can be called instead. `whole` (called
+/// twice: a function of its own) calls 8 functions of 700 nodes once each:
+/// each under the limit and copied once, they were all inlined in it (5600
+/// nodes for a limit of 4000). A program of the author whose `brain`, of 20
+/// nodes, inlined 22795 so was never compiled: LLVM worked on a function
+/// of 36000 lines for more than half an hour (`GVN`, then `InstCombine`
+/// with lighter passes). Now the largest function inlined in it is called
+/// instead, one a turn, until it fits: no function of the program is
+/// longer than what the limit gives, and the results are those of the
+/// interpreter.
+#[test]
+fn functions_compiled_for_their_size_stay_under_the_limit() {
+    let mut src = String::new();
+    for k in 0..8 {
+        let terms: Vec<String> = (0..100).map(|t| format!("(x * {} + {}) % {}", t + 2, k * 7 + t, 1000 + k + t)).collect();
+        src += &format!("function part{}(x: i64): i64 {{\n    return {};\n}}\n\n", k, terms.join(" + "));
+    }
+    let parts: Vec<String> = (0..8).map(|k| format!("part{}(x + {})", k, k)).collect();
+    src += &format!("function whole(x: i64): i64 {{\n    return {};\n}}\n\n", parts.join(" + "));
+    src += "action main(args: string[k]): i32 {\n    print(whole(parseI64(args[0])));\n    print(whole(parseI64(args[0]) + 1000));\n    return 0;\n}\n";
+    let want = interp_ok(&src, &["12345"]);
+    let bin = compile(&src, "fn_under_the_limit");
+    let ll = std::fs::read_to_string(bin.with_extension("ll")).unwrap();
+    // (11233 lines for `whole` before, 5641 for the longest function now)
+    let (mut longest, mut lines) = (0, 0);
+    for l in ll.lines() {
+        lines = if l.starts_with("define") { 0 } else { lines + 1 };
+        longest = longest.max(lines);
+    }
+    assert!(longest < 8000, "a function of {} lines: `whole` holds the parts it could call", longest);
+    let r = run_bin_threads(&bin, &["12345"], Some(1));
+    assert_eq!((r.code, r.stdout.as_str()), (0, want.as_str()), "{}", r.stderr);
+}

@@ -690,3 +690,24 @@ fn parallel_marks_what_is_written_in_it() {
     assert_eq!(out, want);
     assert_eq!(threads.len(), base.len() + 7, "threads of a function whose loop is parallel ({} with one)", base.len());
 }
+
+/// D766: `parallel` is the word only before an expression; anywhere else it
+/// is a name as any other. A value named `parallel` is read, given, and
+/// shared by the word itself; a function cannot have the name (`parallel(e)`
+/// is the word). Reserved at first (0.10.0): the ray tracer of `bench/rtiow`,
+/// whose vector `parallel` is the part of a ray along a normal, no longer
+/// compiled (`expected an expression, found )`).
+#[test]
+fn parallel_is_a_word_before_an_expression_only() {
+    let src = "action main(args: string[k]): i32 {\n    const parallel = [1.0, 2.0, 3.0];\n    const perp = parallel map(parallel, (x) => x * 2.0);\n    print(parallel sum(perp) + sum(parallel));\n    print((parallel));\n    print(parallel(map(parallel, (x) => x + 1.0)));\n    return 0;\n}\n";
+    let want = "18\n[1, 2, 3]\n[2, 3, 4]\n";
+    assert_eq!(interp_ok(src, &[]), want);
+    let bin = compile(src, "par_name");
+    for t in [1, 4] {
+        let r = run_bin_threads(&bin, &[], Some(t));
+        assert_eq!((r.code, r.stdout.as_str()), (0, want), "{} threads: {}", t, r.stderr);
+    }
+    let named = "function parallel(x: i64): i64 {\n    return x;\n}\n\naction main(args: string[k]): i32 {\n    print(parallel(3));\n    return 0;\n}\n";
+    let e = format!("{:?}", iscc::frontend("t.isc", named).err());
+    assert!(e.contains("`parallel` cannot name a function"), "{}", e);
+}

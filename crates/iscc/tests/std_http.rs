@@ -1214,3 +1214,56 @@ fn url_schemes_in_any_case() {
     let r = run_bin(&compile(src, "url_schemes"), &[]);
     assert_eq!((r.code, r.stdout.as_str()), (0, want), "{}", r.stderr);
 }
+
+/// D767: the first request of a server, sent the instant its port answers,
+/// is answered. `http.serve` found its port free by a listener of its own,
+/// closed before its loops took theirs: a connection that came in between
+/// was reset (0.10.0: 4 to 8 starts of 100, the room for the descriptors
+/// asked while it listened; one of 300 to 500 before). The port is now
+/// found free by a socket that never listens (`sysPortFree`).
+#[test]
+fn the_first_request_of_a_server_is_never_reset() {
+    use std::io::{Read, Write};
+    struct Stop(std::process::Child);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let src = format!(
+        r#"import * as http from "http";
+
+function hello(r: http.Request): http.Response {{
+    return http.textResponse(200, `hello ${{r.query}}`);
+}}
+
+action main(args: string[k]): i32 {{
+    return match (http.serve({port}, hello)) {{
+        Ok(_) => 0,
+        Err(e) => 1,
+    }};
+}}
+"#
+    );
+    let bin = compile(&src, "std_http_first_request");
+    for start in 0..100 {
+        let _server = Stop(std::process::Command::new(&bin).stdout(std::process::Stdio::null()).spawn().unwrap());
+        let begun = std::time::Instant::now();
+        let mut s = loop {
+            match std::net::TcpStream::connect(("127.0.0.1", port)) {
+                Ok(s) => break s,
+                Err(e) => {
+                    assert!(begun.elapsed() < std::time::Duration::from_secs(60), "start {}: no listener: {}", start, e);
+                    std::thread::sleep(std::time::Duration::from_micros(200));
+                }
+            }
+        };
+        s.set_read_timeout(Some(std::time::Duration::from_secs(60))).unwrap();
+        let sent = s.write_all(b"GET /?world HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        let mut reply = String::new();
+        let read = s.read_to_string(&mut reply);
+        assert!(sent.is_ok() && read.is_ok() && reply.starts_with("HTTP/1.1 200 OK") && reply.ends_with("hello world"), "start {}: sent {:?}, read {:?}, reply {:?}", start, sent, read, reply);
+    }
+}

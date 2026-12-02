@@ -19777,3 +19777,95 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
   recursive function (SPEC section 11), and a size named in the parameter
   of an inner lambda (`(k) => (v: f64[n]) => ...`: `unknown size
   variable`), met while writing the test and left.
+
+- **D765 — A function compiled for its size holds no more than the limit
+  of D336 while a function it inlines can be called instead
+  (2026-12-02).** A program of the author (`sight.isc` of another
+  project: 108 lines over four modules, 188060 lines of IR of LLVM) was
+  never compiled: two builds of it ran for more than half an hour, with
+  0.9.1 and with 0.10.0; `--debug` no better (4 minutes and more).
+  Sampled 3 times (20, 45 and 75 s): each time in
+  `GVNPass::processFoldableCondBr`, `splitCriticalEdges`,
+  `SplitKnownCriticalEdge`; with the passes of O1 (no `GVN`: tried by a
+  switch of the list of passes, removed), in `InstCombine`
+  (`computeKnownBitsFromContext`, `DominatorTree::dominates`): not one
+  pass, the size of the functions given to LLVM: `isc_main_body` 36295
+  lines and 5418 blocks, and one function of 36236 lines. By the sizes
+  D336 counts (the nodes of a function with those it inlines): `main`
+  7114, and `anatomy.brain`, a function of 20 nodes called for its size,
+  22795: `outline_large` decided for a function whether it is called
+  (above 4000 nodes, or by its copies), never what a function compiled
+  holds: the six functions `brain` calls once each, of 1963 to 2830 nodes,
+  each under the limit and copied once, were all inlined in it; `main`
+  was held whatever it inlined. Now, when no function is over the limits
+  of D336, a function compiled (`main`, or one called) above
+  `INLINE_LIMIT` has the largest function inlined in it, through those it
+  inlines, called instead (of at least `COPY_MIN` nodes; not a function
+  of the prelude nor one that takes or returns a function, as before), one
+  a turn, until it fits or none is left. `brain` 3648 nodes and `main`
+  3281; the longest functions of the module 13345, 10983 and 10508 lines.
+  `sight.isc` is compiled in 52.4 to 54.5 s (3 builds, the release
+  compiler; 31 s in the passes of LLVM and 15 s in the machine code with
+  the compiler of the tests) and prints what it is written to print. The
+  IR of LLVM of 31 programs (the programs of reference, `countwords`,
+  `brain.isc`, the primitives) the same as with 0.10.0: none of their
+  functions was over the limit. The suite on the tree: 179 of 180 runs
+  (the one that failed: D767); 3 of the 4 series of isocron-ui when this
+  was written, the fourth running.
+  A test (`functions_compiled_for_their_size_stay_under_the_limit`): a
+  function called twice that calls 8 functions of 700 nodes once each:
+  its longest function 5641 lines (11233 before).
+  Open: a function of 94 nodes inlined 166 times in that program (under
+  `COPY_MIN` by 6 nodes), and what LLVM does with a function of 36000
+  lines, not looked at further.
+
+- **D766 — `parallel` is the word only before an expression: a value may
+  have the name (2026-12-02).** 0.10.0 made `parallel` a reserved word
+  (D762): the ray tracer of `bench/rtiow` no longer compiled (`vec3.isc`:
+  `const parallel = ...`, the part of a refracted ray along the normal:
+  `expected an expression, found )`), found the same day when its code was
+  compared with the compiler of D765; the search of the name in the
+  programs, before D762, was cut at its first five lines and showed only
+  comments, and the suite builds no program of `bench/rtiow`. Now the
+  parser takes `parallel` for the word only when a name or a parenthesis
+  follows (`parallel map(...)`, `parallel(e)`, `parallel xs.map(f)`), the
+  primitive under a name no program writes (`$parallel`); anywhere else
+  it is a name: a constant, a parameter, a field. A function cannot have
+  it (`parallel(e)` is the word): refused with its reason. A variable of
+  that name that holds a function cannot be called by it (`parallel(x)`
+  is the word); left so. A test
+  (`parallel_is_a_word_before_an_expression_only`).
+
+- **D767 — The first request of a server of `http.serve`, sent as soon as
+  its port answers, was reset now and then (2026-12-02).** The suite of
+  D765 waited 75 minutes on the test of the examples of the README, once
+  in its three passes: the request to the compiled server ended on
+  `Connection reset by peer`, the assertion failed, and the server, left
+  running, kept the output of the test open (now stopped whatever the test
+  does, `Stop`). On demand (the server started, a request sent the instant
+  the port is taken, 300 to 500 times): 0.9.1 and the compiler before D759
+  none of 300; D759 and D760 1 of 300; 0.10.0 22 and 12 of 300, 40 of 500.
+  The cause, by the system calls of a start that failed: `http.serve`
+  opened a first listener of its own to find whether the port is free,
+  closed it, then each loop took a handle of the shared listener (D739); a
+  connection that came while the first one listened was in its queue, and
+  reset when it was closed. That first listener listened for 1 or 2 us,
+  until D759 started in `open_listener`, after `listen`, the thread that
+  grows the table of descriptors (as long as a thread takes to start); and
+  since D762 the workers of the pool are started after it, where they were
+  before, so that a client that waits for the port found that moment more
+  often. Two changes. The room for the descriptors is asked before
+  `listen` (alone: 1 of 500, the 1 or 2 us of before D759). And the port
+  is found free by a socket that never listens: `sysPortFree(address,
+  port)`, a socket bound to the address with `SO_REUSEADDR` and closed at
+  once (the kernel refuses the address while another socket listens on it,
+  and no connection comes to a socket that does not listen); `serve` takes
+  a listener of its own only where it keeps it (one thread, the port 0,
+  Windows). By the system calls: 2 `bind` and 1 `listen` where there were
+  2 and 2. On demand: none of 700 with the threads of the machine, none of
+  700 with `ISC_ALLOC=check`, none of 700 with 2 threads; a second server
+  on the port refused as before, by its threads or one (`cannot serve:
+  already exists`). A test: 100 starts, the request sent the instant the
+  port answers, each answered. (Two `serve` of one program started on one
+  port at the same moment may still both find it free and share it, as
+  they could before: not treated.)

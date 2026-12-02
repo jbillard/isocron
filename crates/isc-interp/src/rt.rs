@@ -532,7 +532,7 @@ pub fn sys(o: isc_ir::SysOp, vs: &[crate::Value]) -> crate::Value {
             let r = std::fs::OpenOptions::new().create(true).write(true).append(append).truncate(!append).open(text(&vs[0])).and_then(|mut f| std::io::Write::write_all(&mut f, &bytes));
             code(r)
         }
-        S::Connect | S::Listen | S::Accept | S::Recv | S::Send | S::Close | S::CloseListener | S::SetTimeout | S::LocalPort | S::UdpQuery | S::Platform | S::Threads | S::ListenShared | S::Resolve | S::Shutdown | S::TlsStart => net(o, vs),
+        S::Connect | S::Listen | S::Accept | S::Recv | S::Send | S::Close | S::CloseListener | S::SetTimeout | S::LocalPort | S::UdpQuery | S::Platform | S::Threads | S::ListenShared | S::PortFree | S::Resolve | S::Shutdown | S::TlsStart => net(o, vs),
         S::ServerOpen | S::ServerWait | S::ServerSend | S::ServerDrop | S::ServerClose | S::ServerOpenTls => serve(o, vs),
         // the module `win32` (D636): not interpreted yet
         o if o.is_win32() => crate::unix::win32(o, vs),
@@ -591,6 +591,11 @@ fn net(o: isc_ir::SysOp, vs: &[crate::Value]) -> crate::Value {
         S::Listen | S::ListenShared => match address(&text(&vs[0]), int(&vs[1])).map(|a| TcpListener::bind(a).map_err(|e| io_code(&e))) {
             Ok(Ok(l)) => tuple(vec![handle(Some(Resource::Listener(l))), Value::Int(0)]),
             Ok(Err(e)) | Err(e) => tuple(vec![handle(None), Value::Int(e)]),
+        },
+        // (D767; the interpreter has one loop and `serve` never asks it)
+        S::PortFree => match address(&text(&vs[0]), int(&vs[1])).map(|a| TcpListener::bind(a).map_err(|e| io_code(&e))) {
+            Ok(Ok(_)) => Value::Int(0),
+            Ok(Err(e)) | Err(e) => Value::Int(e),
         },
         S::Accept => {
             let c = cell(&vs[0]);

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- The first request of a server of `http.serve`, sent the instant its
+  port answers, is no longer reset 4 to 8 times of 100 (0.10.0; at most 1
+  of 300 before): the port was found free by a listener closed before the
+  loops took theirs, and the connections that came to it were reset; it is
+  now found free by a socket that never listens (D767).
+- `parallel` is the word only before an expression; anywhere else it is a
+  name as any other, which a value may have (reserved in 0.10.0: a program
+  with a variable of that name no longer compiled, as the ray tracer of
+  `bench/rtiow`); a function cannot have it (D766).
+- A program whose functions inlined one another into a function of 36000
+  lines of IR is compiled: a function compiled for its size (and `main`)
+  now has the largest functions it inlines called instead, down to the
+  limit of 4000 nodes (D765). The build of such a program never ended
+  (more than half an hour in the passes of LLVM, 0.9.1 and 0.10.0).
+
 ## 0.10.0 — 2026-12-02
 
 **The program says which loops are shared among the cores** (DECISIONS

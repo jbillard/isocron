@@ -10,7 +10,7 @@ use crate::{Diagnostic, Result, Span};
 /// Words that cannot name a variable or a function.
 const RESERVED: &[&str] = &[
     "function", "action", "const", "let", "var", "return", "if", "else", "match", "type", "import", "export", "declare",
-    "true", "false", "size", "with", "fn", "parallel",
+    "true", "false", "size", "with", "fn",
 ];
 
 /// Is `w` the name of a scalar type (`f64`, `u8`, ...)?
@@ -220,6 +220,11 @@ impl P<'_> {
     }
     fn ident(&mut self, what: &str) -> Result<(String, Span)> {
         match self.peek().clone() {
+            // (D766) `parallel` names a value as any other name, not a
+            // function: `parallel(e)` is the word, with its expression
+            T::Ident(s) if s == "parallel" && what == "a function name" => {
+                self.error("`parallel` cannot name a function: `parallel e`, or `parallel(e)`, shares the loops written in `e` among the cores (a value may have that name)".to_string())
+            }
             T::Ident(s) if !RESERVED.contains(&s.as_str()) => {
                 let sp = self.bump();
                 Ok((s, sp))
@@ -1109,12 +1114,16 @@ impl P<'_> {
         // among the threads of the program (D762). The primitive, with the
         // place where `e` ends: the loops written between the word and
         // that place are its own, not those of a function called there.
-        if matches!(self.peek(), T::Ident(w) if w == "parallel") {
+        // The word only before an expression (a name or a parenthesis
+        // after it); anywhere else `parallel` is a name as any other
+        // (D766: reserved at first, a program whose vector `parallel` was
+        // the part of a ray along a normal no longer compiled).
+        if matches!(self.peek(), T::Ident(w) if w == "parallel") && matches!(self.peek_at(1), T::Ident(_) | T::Sym(S::LParen)) {
             self.bump();
             let e = self.unary()?;
             let end = self.span();
             let int = |v: u32| Expr { kind: ExprKind::Int { value: v as u128, neg: false, suffix: None }, span };
-            let callee = Expr { kind: ExprKind::Var("parallel".into()), span };
+            let callee = Expr { kind: ExprKind::Var("$parallel".into()), span };
             return Ok(Expr { kind: ExprKind::Call(Box::new(callee), vec![e, int(end.line), int(end.col)]), span });
         }
         self.postfix()

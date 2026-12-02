@@ -220,8 +220,8 @@ fn readme_server(dir: &std::path::Path, name: &str, src: &str, first: &str) {
     let bin = std::path::Path::new(env!("CARGO_BIN_EXE_iscc"));
     let ways: [(&std::path::Path, Vec<String>); 2] = [(bin, vec!["run".into(), file.clone()]), (&dir.join(format!("{}_bin", name)), vec![])];
     for (prog, args) in ways.iter() {
-        let mut server = std::process::Command::new(prog).args(args).current_dir(dir).stdout(std::process::Stdio::piped()).spawn().unwrap();
-        let mut lines = std::io::BufReader::new(server.stdout.take().unwrap());
+        let mut server = Stop(std::process::Command::new(prog).args(args).current_dir(dir).stdout(std::process::Stdio::piped()).spawn().unwrap());
+        let mut lines = std::io::BufReader::new(server.0.stdout.take().unwrap());
         let mut line = String::new();
         lines.read_line(&mut line).unwrap();
         assert_eq!(line.trim_end(), first.replace("8080", &port.to_string()), "{:?} {:?}", prog, args);
@@ -241,8 +241,19 @@ fn readme_server(dir: &std::path::Path, name: &str, src: &str, first: &str) {
             String::from_utf8_lossy(&second.stdout),
             format!("{}\ncannot serve: already exists: 0.0.0.0:{}\n", first.replace("8080", &port.to_string()), port)
         );
-        server.kill().unwrap();
-        server.wait().unwrap();
+        drop(server);
+    }
+}
+
+/// The server of `readme_server`, stopped when the test leaves it, failed
+/// or not (D767: left running by a failed assertion, it kept the output of
+/// the test open, and the suite waited on it for 75 minutes).
+struct Stop(std::process::Child);
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
