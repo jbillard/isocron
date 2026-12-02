@@ -67,6 +67,62 @@ fn float_scan_in_its_fixed_form() {
     }
 }
 
+/// D763: two functions that call each other in tail position keep no
+/// frame, whatever the first has on its stack (a `sum` of its array): 300
+/// million calls. The call was a `tail call`, a wish: LLVM, inlining one
+/// function into the other, took the word off (the arrays of its stack
+/// are given back after the call), and each call kept a frame: 30 million
+/// calls ended on `stack overflow: too many nested calls`, 3 million once
+/// the frame held the loop of the `sum`. It is a `musttail` now.
+#[test]
+fn mutual_tail_calls_keep_no_frame() {
+    let src = "@requireTail
+function even(n: i64): boolean {
+    if (n == 0) {
+        return true;
+    } else {
+        return odd(n - 1);
+    }
+}
+
+function odd(n: i64): boolean {
+    if (n == 0) {
+        return false;
+    } else {
+        return even(n - 1);
+    }
+}
+
+function ping(x: f64[n], k: i64, acc: f64): f64 {
+    if (k == 0) {
+        return acc + sum(x);
+    } else {
+        return pong(x, k - 1, acc + x[0]);
+    }
+}
+
+function pong(x: f64[n], k: i64, acc: f64): f64 {
+    if (k == 0) {
+        return acc - sum(x);
+    } else {
+        return ping(x, k - 1, acc * 0.5 + x[1]);
+    }
+}
+
+action main(args: string[k]): i32 {
+    const m = parseI64(args[0]);
+    print(even(m));
+    print(odd(m + 1));
+    writeF64(args[1], [ping([1.0, 2.0, 3.0], m, 0.0)]);
+    return 0;
+}
+";
+    let bin = compile(src, "mutual_deep");
+    let out = tmp("mutual_deep.out").to_string_lossy().to_string();
+    let r = run_bin_threads(&bin, &["300000000", &out], Some(1));
+    assert_eq!((r.code, r.stdout.as_str()), (0, "true\ntrue\n"), "300 million calls in tail position: {}", r.stderr);
+}
+
 /// Mutual tail recursion (D113): a tail call to another function reuses the
 /// frame, compiled (`tailcc`) and interpreted, for 3 000 000 calls.
 #[test]

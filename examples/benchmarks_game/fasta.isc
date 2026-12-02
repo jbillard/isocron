@@ -20,7 +20,7 @@ const HOMO_P = [0.3029549426680, 0.1979883004921, 0.1975473066391, 0.30150945020
 
 // the values of the generator: values[t] after t draws from 42
 function generator(): i64[k] {
-    return fold(iota(IM - 1), fill(IM, 42), (v, t) => v.with(t + 1, (v[t] * IA + IC) % IM));
+    return parallel fold(iota(IM - 1), fill(IM, 42), (v, t) => v.with(t + 1, (v[t] * IA + IC) % IM));
 }
 
 // the sums of the probabilities, in order, as the reference adds them
@@ -31,7 +31,7 @@ function cumulative(p: f64[n]): f64[n] {
 // the bytes of m bases in lines of 60, `base(i)` the base i
 function lines(m: i64, base: (i: i64) => u8): u8[k] {
     const length = m + (m + 59) / 60;
-    return map(iota(length), (q) => q % 61 == 60 || q == length - 1 ? 10u8 : base(q / 61 * 60 + q % 61));
+    return parallel map(iota(length), (q) => q % 61 == 60 || q == length - 1 ? 10u8 : base(q / 61 * 60 + q % 61));
 }
 
 // the base of the draw t: the first whose cumulative probability exceeds it

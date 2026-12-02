@@ -19651,3 +19651,129 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
   interpreter: 28 ms; the build: 3.1 s (1.1 s with its cache). Open: the
   work 1.4 times Rust's on one thread, and the threads woken for so
   little.
+
+- **D762 — The program says which loops are shared among the cores:
+  `parallel` (2026-12-02, decided by the author).** A program of the
+  author, `brain.isc` (loops of 12 elements, 26 places of loops), took 551
+  us a run and 2.15 ms of processor on 8 threads, 301 us and 0.26 ms on
+  one (the same in Rust, static: 420 us on one thread). Every `map`,
+  `reduce`, `filter`, `scan` and `fold` of rule P or R was shared among
+  the threads; `thread_count()`, asked by the code of every loop for its
+  chunks, started every worker; and a loop went to the pool for its first
+  256 runs before the runtime chose by its measures (D357, D691): each of
+  the loops woke the workers.
+  Tried first, the choice left to the runtime and refused by the author
+  as arbitrary: (1) the workers started as the loops last what they cost
+  (the cycles a worker takes to come, measured at the first), one worker
+  that watches the first run of each loop (a first task may last for
+  long, and the thread that runs it cannot look at the clock), a loop run
+  on the calling thread while its runs take less: `brain.isc` 359 us and
+  0.33 ms of processor, one worker started instead of 7 (313 us without
+  it); 8 long tasks 185.2 ms against 184.7, then 192.5 (184.4 to 203.0)
+  with the workers started by the threads that took a share: the last two
+  of 7 came 0.3 to 5 ms late, put by the system behind the thread that
+  started them and went on computing; a loop of 7 us run 300 times 2.09
+  ms against 1.65 (run alone, in the 63 chunks made for 8 threads; 1.13
+  ms on one thread). (2) The loops proved short by the compiler run where
+  they are (a bound of their steps by the lengths they are given; at most
+  16384 steps): no worker for `brain.isc`; the 16384 a number chosen, not
+  measured (a third of what a worker takes to come on the machine of the
+  measures). (3) That number measured by the compiler on the machine it
+  runs on: not made (wrong for a program run elsewhere).
+  Now, as in Rust, a loop runs on the thread that reaches it unless the
+  program says otherwise: `parallel e` (or `parallel(e)`; `parallel` a
+  reserved word, a prefix of the priority of the unary minus; `async` was
+  considered and left: in TypeScript it says waiting, not cores) shares
+  among the threads the loops written in `e`: those written between the
+  word and the end of its expression, and those of the prelude and of the
+  standard modules called there (`sum`, `dot`, `mean`...), not those of
+  the functions of the program called there (a function says so for its
+  own loops). A loop written there stays shared when it is fused with one
+  that reads it. The parser gives the primitive the line and the column
+  where the expression ends; the lowering keeps the place of the word and
+  that end (`Program::parallels`) and places there what the expression
+  holds of the prelude (`place_library_at`); the code generator asks by
+  the place of an expression (`written_parallel`), which no pass loses (a
+  mark on the expressions, tried first, was lost where a pass makes a new
+  loop of two). No decision of the code generator changes: outside a
+  `parallel` a loop is made as for one thread (`threads_of`: 1 where the
+  code asked `isc_thread_count()`), its tasks run in turn where they are
+  (4 added to the mode of `isc_parallel_for_site`), which is what every
+  program did with `ISC_THREADS=1`. Tried first: the shape of a loop made
+  inside a task for every loop outside a `parallel`: the blocks counted by
+  a caller printed other bytes (`counts_made_by_a_caller`),
+  and the joins and the windows were no longer made by parts. The runtime
+  starts its workers at the first job given to the pool (`STARTED`), a
+  loop written in a `parallel` goes to the pool at each run, and nothing
+  is measured nor kept to choose (D357 and D691 removed: `RUNS_BEFORE_TRY`,
+  `seq_never`, `POOL_COST`; the four words of a place of a loop are no
+  longer read).
+  Left as they were: `mapParallel` and the servers (explicit by their
+  names; the loop of `http.serve` that answers the requests ready at once
+  is written `parallel map`), and the functions of the runtime that share
+  their own work above a size (lines of a text, `replaceAll`, groups,
+  joins of more than 1 MiB).
+  Written again: 17 loops marked in 9 of the programs of
+  `examples/benchmarks_game` and 2 in `bench/rtiow`, the tests that read
+  the modes of the loops or wait for shared loops (`parallel.rs`,
+  `memory.rs`, `report.rs`), SPEC (sections 1, 3 and 6), README, the
+  grammar of the editor.
+  Tests (`parallel.rs`): `a_program_without_parallel_starts_no_thread`
+  (`brain.isc`, 8 threads asked for: as many threads as with one; before, 7
+  more), `a_parallel_loop_is_shared_and_no_other` (8 tasks of 60 million
+  steps: without the word no thread, with it, in both forms, 7 workers and
+  no thread that ran more than a task and a half),
+  `parallel_marks_what_is_written_in_it` (`parallel all(8)` starts no
+  thread; `all` whose loop is `parallel map` does).
+  Measured (`machine.sh apply parallel`, 8 threads, 7 rounds of 1000
+  runs, against the compiler of the last commit): `brain.isc` 299 us a run
+  and 0.26 ms of processor (549 us and 2.17 ms; on one thread 292 against
+  304; the same in Rust 420); a loop of 7 us run 300 times, written
+  without the word, 1.13 ms (1.65; on one thread 1.13 and 1.14); 8 tasks
+  of 183 ms: without the word 1466.6 ms (184.4 when every loop was
+  shared; 1465.9 on one thread), with `parallel` 184.5 ms; the example of
+  the README (a billion terms, `parallel sum`) 79.4 ms on 8 threads and
+  628.1 on one (79.5 and 627.7). The suite on the tree: 180 runs, none
+  failed; the 4 series of the tests of isocron-ui with the compiler.
+  Open: the comparison of the programs of reference written with the word
+  against the last commit (`bench/regress.py`, 8 threads and one), the
+  server of HTTP against it, and the ten programs in Docker, measured
+  after this version at the word of the author (the time before a
+  version); the functions of the runtime that still choose by a size.
+
+- **D763 — Two functions that call each other in tail position keep no
+  frame (2026-12-02).** Met with D762: `mutual_tail_recursion` (3 million
+  calls of `ping` and `pong`, one with a `sum` of its array) ended on
+  `stack overflow: too many nested calls of ping` once the loop of the
+  `sum` was made in the function (a frame of 1 KiB aligned on 256 bytes
+  instead of 128 bytes). The frames were never reused: with the compiler
+  of the last commit the same program ends so at 30 million calls. The
+  call was a `tail call tailcc`, a wish: LLVM inlines `pong` into `ping`,
+  and since `pong` has arrays on its stack it puts a `stackrestore` after
+  the inlined body and takes the word off its calls (`callq isc_fn_3` in
+  the machine code, no jump). Now a call in tail position is a `musttail`
+  when the convention is `tailcc` and the result is given in registers
+  (none, a scalar, an array or a text): LLVM reuses the frame or refuses
+  the module. Tried first: `musttail` for every result: the editor of
+  isocron-ui no longer compiled (`LLVM ERROR: failed to perform tail call
+  elimination on a call site marked musttail`: a result of more than two
+  words is given through memory, and such a call cannot be a jump; 15 of
+  its 54 calls in tail position), 3 of the 4 series of its tests failed.
+  Those keep `tail`, as before; so do Windows (`fastcc`) and WebAssembly.
+  A test (`mutual_tail_calls_keep_no_frame`): 300 million calls.
+
+- **D764 — A lambda may return a function, as a `function` does
+  (2026-12-02).** Reported by the author from a program that worked around
+  it: `const add = (a) => (b) => a + b;` then `add(1)` or `add(i)(100)`
+  was refused (`a function computed by an expression is not supported in
+  the POC`), where the same written `function add(a) { return (b) => a +
+  b; }` was compiled (D152), and where SPEC section 11 says a function may
+  be returned by a function that is not recursive. `fn_value` knew the
+  call of a `function` that returns one, not the call of a value: now the
+  lambda is developed where it is called, its arguments computed once
+  (hoisted), as for a function. A test (`functions_returned_by_lambdas`):
+  the two forms above, a lambda given a function that returns one, a
+  lambda that returns one of two. Still refused: a function returned by a
+  recursive function (SPEC section 11), and a size named in the parameter
+  of an inner lambda (`(k) => (v: f64[n]) => ...`: `unknown size
+  variable`), met while writing the test and left.

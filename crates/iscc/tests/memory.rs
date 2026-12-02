@@ -577,15 +577,15 @@ function nodes(t: Tree): i64 {
 }
 
 action main(args: string[k]): i32 {
-    print(sum(map(iota(10000), (i) => nodes(make(i % 5)))));
+    print(parallel sum(map(iota(10000), (i) => nodes(make(i % 5)))));
     return 0;
 }
 ";
-    let shared = local.replace("print(sum(map(iota(10000), (i) => nodes(make(i % 5)))));", "const t = make(4);\n    print(sum(map(iota(10000), (i) => nodes(Node(t, make(i % 3))))));");
+    let shared = local.replace("print(parallel sum(map(iota(10000), (i) => nodes(make(i % 5)))));", "const t = make(4);\n    print(parallel sum(map(iota(10000), (i) => nodes(Node(t, make(i % 3))))));");
     // (the results of the first loop hold the shared tree: counted atomically)
     let held = local.replace(
-        "print(sum(map(iota(10000), (i) => nodes(make(i % 5)))));",
-        "const t = make(4);\n    const ts = map(iota(10000), (i) => Node(t, make(i % 3)));\n    print(sum(map(ts, (x) => nodes(x))));",
+        "print(parallel sum(map(iota(10000), (i) => nodes(make(i % 5)))));",
+        "const t = make(4);\n    const ts = parallel map(iota(10000), (i) => Node(t, make(i % 3)));\n    print(parallel sum(map(ts, (x) => nodes(x))));",
     );
     for (src, name, atomic, own, want) in [
         (local, "atomic_local", false, false, "114000\n"),

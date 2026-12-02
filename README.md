@@ -23,14 +23,15 @@
 
 Write `map`, `reduce`, `filter` and `fold` over arrays, in a syntax close to
 TypeScript. Isocron fuses them into loops without arrays in between, runs
-them on the SIMD lanes of the CPU and on every core, and still gives the
-same result, to the last bit, on any machine and for any number of threads.
+them on the SIMD lanes of the CPU, on every core where the program says
+`parallel`, and still gives the same result, to the last bit, on any
+machine and for any number of threads.
 
 ```ts
 // harmonic.isc: one billion terms, on every core
 action main(args: string[k]): i32 {
     const n = parseI64(args[0]);
-    print(sum(map(iota(n), (i) => 1.0 / f64(i + 1))));
+    print(parallel sum(map(iota(n), (i) => 1.0 / f64(i + 1))));
     return 0;
 }
 ```
@@ -90,21 +91,25 @@ or AVX-512, Linux, Windows or WebAssembly.
 * **An oracle.** A reference interpreter (`iscc run`) gives the bits every
   compiled program must give; the tests compare them, bit for bit.
 
-## Isocron is parallel, without threads
+## Isocron is parallel where the program says so
 
-No threads, no locks, no intrinsics to write. The functions of arrays are
-the parallel loops:
+No threads, no locks, no intrinsics to write: one word. `parallel` before
+an expression shares the loops written in it among the cores:
 
 ```ts
 function stdDev(x: f64[n]): f64 {
-    const m = mean(x);
-    return sqrt(sum((x - m) ** 2) / f64(n));
+    const m = parallel mean(x);
+    return sqrt(parallel sum((x - m) ** 2) / f64(n));
 }
 ```
 
 `x - m` and `** 2` work element by element; `(x - m) ** 2` is fused into
 the `sum` that reads it, so no array is made for it, and each pass over `x`
-runs in vector code on every core.
+runs in vector code on every core. A loop without the word runs on the
+thread that reaches it, and a program that never writes it starts no
+thread: nothing is chosen for the program, by size or by measure. With or
+without the word, and for any number of threads, the result is the same to
+the last bit.
 
 ## Isocron checks before it runs
 

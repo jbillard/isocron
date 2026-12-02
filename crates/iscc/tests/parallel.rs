@@ -6,6 +6,22 @@ use common::*;
 
 const THREADS: [usize; 5] = [1, 2, 3, 4, 8];
 
+/// The mode of the parallel loop called at `line` of the emitted code `ll`,
+/// when it is one: the last argument of `isc_parallel_for_site`, or, for a
+/// loop that may be proved short (D763: a `select` between its mode and 4
+/// more), the mode it has when it is not.
+fn site_mode(ll: &str, line: &str) -> Option<String> {
+    if !line.contains("call void @isc_parallel_for_site(") {
+        return None;
+    }
+    let last = line.trim_end_matches(')').rsplit("i32 ").next()?.to_string();
+    if !last.starts_with('%') {
+        return Some(last);
+    }
+    let def = format!("{} = select i1 ", last);
+    ll.lines().find(|l| l.trim_start().starts_with(&def)).and_then(|l| l.rsplit("i32 ").next()).map(|m| m.to_string())
+}
+
 #[test]
 fn poc_programs_do_not_depend_on_threads() {
     let n = 300_007;
@@ -182,12 +198,12 @@ function steps(x: i64, k: i64): i64 {
     return steps(x % 2 == 0 ? x / 2 : 3 * x + 1, k + 1);
 }
 action main(args: string[k]): i32 {
-    print(map(iota(9), (d) => sum(map(iota(1 << (12 - d)), (i) => check(bottomUp(d))))));
-    print(sum(map(iota(5), (a) => sum(map(iota(40), (b) => sum(map(iota(30), (c) => steps(a * 1200 + b * 30 + c + 1, 0))))))));
-    print(map(iota(4), (a) => reduce(map(iota(5000), (i) => steps(a * 5000 + i + 1, 0)), (x, y) => Math.max(x, y), 0)));
-    print(map(iota(3), (a) => reduce(map(iota(3000), (i) => steps(a * 3000 + i + 1, 0)), (x, y) => Math.min(x, y), 1000000)));
-    print(map(iota(3), (n) => sum(map(iota(n), (i) => steps(i + 7, 0)))));
-    print(map(iota(3), (a) => reduce(map(iota(5000), (i) => steps(i + a + 1, 0)), (x, y) => x + y, 5)));
+    print(parallel map(iota(9), (d) => sum(map(iota(1 << (12 - d)), (i) => check(bottomUp(d))))));
+    print(parallel sum(map(iota(5), (a) => sum(map(iota(40), (b) => sum(map(iota(30), (c) => steps(a * 1200 + b * 30 + c + 1, 0))))))));
+    print(parallel map(iota(4), (a) => reduce(map(iota(5000), (i) => steps(a * 5000 + i + 1, 0)), (x, y) => Math.max(x, y), 0)));
+    print(parallel map(iota(3), (a) => reduce(map(iota(3000), (i) => steps(a * 3000 + i + 1, 0)), (x, y) => Math.min(x, y), 1000000)));
+    print(parallel map(iota(3), (n) => sum(map(iota(n), (i) => steps(i + 7, 0)))));
+    print(parallel map(iota(3), (a) => reduce(map(iota(5000), (i) => steps(i + a + 1, 0)), (x, y) => x + y, 5)));
     return 0;
 }
 "#;
@@ -209,7 +225,7 @@ fn loops_in_tasks_are_shared_and_do_not_depend_on_threads() {
             in_task = line.contains("@isc_task_");
         }
         // a loop of chunks taken in turn: mode 1 of its site (D357)
-        if in_task && line.contains("call void @isc_parallel_for_site(") && line.ends_with("i32 1)") {
+        if in_task && site_mode(&ll, line).as_deref() == Some("1") {
             nested += 1;
         }
     }
@@ -230,17 +246,17 @@ fn loops_in_tasks_are_shared_and_do_not_depend_on_threads() {
 fn new_arrays() -> (&'static str, String) {
     let src: &str = r#"function round(r: i64): i64[3] {
     const n = 1500017 + r;
-    const a = map(iota(n), (i) => (i * 7919 + r) % 1000003);
-    const b = filter(a, (x) => x % 3 != 0);
-    const c = map(iota(6 * n), (i) => u8((i * 37 + r) % 251));
-    const d = c.filter((x) => x != 10u8);
-    return [sum(b) + b[b.length - 1], i64(sum(map(d, (x) => u64(x)))), b.length * 1000000 + d.length % 1000000];
+    const a = parallel map(iota(n), (i) => (i * 7919 + r) % 1000003);
+    const b = parallel filter(a, (x) => x % 3 != 0);
+    const c = parallel map(iota(6 * n), (i) => u8((i * 37 + r) % 251));
+    const d = parallel c.filter((x) => x != 10u8);
+    return [parallel sum(b) + b[b.length - 1], i64(parallel sum(map(d, (x) => u64(x)))), b.length * 1000000 + d.length % 1000000];
 }
 action main(args: string[k]): i32 {
     print(round(0));
     print(round(5));
-    const text = map(iota(3000017), (i) => i % 61 == 60 ? 10u8 : u8(65 + (i * 7) % 26));
-    printBytes(map(iota(text.length), (i) => text[text.length - 1 - i]));
+    const text = parallel map(iota(3000017), (i) => i % 61 == 60 ? 10u8 : u8(65 + (i * 7) % 26));
+    printBytes(parallel map(iota(text.length), (i) => text[text.length - 1 - i]));
     return 0;
 }
 "#;
@@ -264,7 +280,7 @@ fn arrays_filled_by_ranges_do_not_depend_on_threads() {
     let bin = compile(src, "p_new_arrays");
     let ll = std::fs::read_to_string(bin.with_extension("ll")).unwrap();
     // a range of blocks for each thread: mode 2 of its site (D357)
-    let fills = ll.lines().filter(|l| l.contains("call void @isc_parallel_for_site(") && l.ends_with("i32 2)")).count();
+    let fills = ll.lines().filter(|l| site_mode(&ll, l).as_deref() == Some("2")).count();
     assert!(fills >= 6, "the arrays are not filled by ranges (mode 2 of isc_parallel_for_site)");
     for t in THREADS {
         let run = run_bin_threads(&bin, &[], Some(t));
@@ -320,7 +336,7 @@ fn sparse_filters_skip_the_empty_blocks() {
 /// any number of threads.
 #[test]
 fn affine_recurrences_match_the_interpreter() {
-    let fold = |n: &str, init: &str, step: &str| format!("fold(iota({}), {}, (v, t) => v.with(t + 1, {}))", n, init, step);
+    let fold = |n: &str, init: &str, step: &str| format!("parallel fold(iota({}), {}, (v, t) => v.with(t + 1, {}))", n, init, step);
     let cases = [
         // the generator of fasta: the parallel parts
         (fold("139967", "fill(139968, 42)", "(v[t] * 3877 + 29573) % 139968"), true),
@@ -349,7 +365,7 @@ fn affine_recurrences_match_the_interpreter() {
         let bin = compile(&src, &format!("p_rule_r{}", i));
         let ll = std::fs::read_to_string(bin.with_extension("ll")).unwrap();
         // the parts of rule R: a loop of mode 0 (D357)
-        let plain = ll.lines().any(|l| l.contains("call void @isc_parallel_for_site(") && l.ends_with("i32 0)"));
+        let plain = ll.lines().any(|l| site_mode(&ll, l).as_deref() == Some("0"));
         assert_eq!(plain, *rule, "case {}: rule R applied or not", i);
         let want = interp(&src, &[]);
         for t in THREADS {
@@ -365,7 +381,7 @@ fn affine_recurrences_match_the_interpreter() {
     }
     // in the tasks of a `map`: the parts on the thread of each task
     let src = format!(
-        "function g(r: i64): i64 {{\n    const v = {};\n    return v[1] + v[5000 + r] * 3 + v[20000 + r];\n}}\n\naction main(args: string[k]): i32 {{\n    print(map(iota(40), (r) => g(r)));\n    return 0;\n}}\n",
+        "function g(r: i64): i64 {{\n    const v = {};\n    return v[1] + v[5000 + r] * 3 + v[20000 + r];\n}}\n\naction main(args: string[k]): i32 {{\n    print(parallel map(iota(40), (r) => g(r)));\n    return 0;\n}}\n",
         fold("20000 + r", "fill(20001 + r, r)", "(v[t] * 3877 + 29573) % 139968")
     );
     let bin = compile(&src, "p_rule_r_tasks");
@@ -483,9 +499,9 @@ function cell(k: i64, i: i64): i64 {
 
 action main(args: string[k]): i32 {
     const m = parseI64(args[0]);
-    print(map(iota(7), (k) => sum(map(iota(k), (i) => cell(k, i)))));
-    print(sum(map(iota(m), (j) => sum(map(iota(j % 5), (i) => cell(j, i))))));
-    print(map(iota(4), (i) => cell(i, i)));
+    print(parallel map(iota(7), (k) => sum(map(iota(k), (i) => cell(k, i)))));
+    print(parallel sum(map(iota(m), (j) => sum(map(iota(j % 5), (i) => cell(j, i))))));
+    print(parallel map(iota(4), (i) => cell(i, i)));
     return 0;
 }
 ";
@@ -532,9 +548,9 @@ fn shares_of_threads_not_running_are_taken_by_the_caller() {
 }
 
 function round(r: i64, acc: i64): i64 {
-    const ys = map(iota(16), (i) => work(i, acc));
-    const zs = map(iota(70000), (i) => (i * 7 + acc + r) % 101);
-    const ws = map(iota(12), (j) => sum(map(iota(j * 3), (i) => work(i, j + r))));
+    const ys = parallel map(iota(16), (i) => work(i, acc));
+    const zs = parallel map(iota(70000), (i) => (i * 7 + acc + r) % 101);
+    const ws = parallel map(iota(12), (j) => sum(map(iota(j * 3), (i) => work(i, j + r))));
     return (acc + sum(ys) + zs[r * 31 % 70000] + sum(ws)) % 1000003;
 }
 
@@ -553,7 +569,7 @@ action main(args: string[k]): i32 {
     let want = interp_ok(src, &["40"]);
     let bin = compile(src, "p_shares_taken");
     let ll = std::fs::read_to_string(bin.with_extension("ll")).unwrap();
-    let sites = |mode: &str| ll.lines().filter(|l| l.contains("call void @isc_parallel_for_site(") && l.ends_with(&format!("i32 {})", mode))).count();
+    let sites = |mode: &str| ll.lines().filter(|l| site_mode(&ll, l).as_deref() == Some(mode)).count();
     assert!(sites("1") >= 3, "the loops of the test are not parallel");
     for t in [1, 64] {
         let run = run_bin_threads(&bin, &["40"], Some(t));
@@ -566,10 +582,111 @@ action main(args: string[k]): i32 {
     for (src, want, name) in [(NESTED_SRC, interp_ok(NESTED_SRC, &[]), "p_nested_shares_taken"), (arrays, arrays_want, "p_arrays_shares_taken")] {
         let bin = compile(src, name);
         let ll = std::fs::read_to_string(bin.with_extension("ll")).unwrap();
-        let has = |mode: &str| ll.lines().any(|l| l.contains("call void @isc_parallel_for_site(") && l.ends_with(&format!("i32 {})", mode)));
+        let has = |mode: &str| ll.lines().any(|l| site_mode(&ll, l).as_deref() == Some(mode));
         modes = [modes[0] || has("1"), modes[1] || has("0"), modes[2] || has("2")];
         let run = run_bin_threads(&bin, &[], Some(64));
         assert_eq!((run.code, run.stdout.as_str()), (0, want.as_str()), "{}, 64 threads: {}", name, run.stderr);
     }
     assert_eq!(modes, [true, true, true], "the modes 1, 0 and 2 of the parallel loops not all run");
+}
+
+/// (D762) Runs `bin` with `threads` threads asked for until it has printed
+/// `ready` and waits for its input: what it printed, and the ticks of
+/// processor of each of its threads then (the workers of the pool never
+/// end: one entry for each started so far).
+#[cfg(target_os = "linux")]
+fn paused(bin: &std::path::Path, threads: usize) -> (String, Vec<u64>) {
+    use std::io::Read;
+    let mut p = std::process::Command::new(bin)
+        .env("ISC_THREADS", threads.to_string())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = Vec::new();
+    let mut buf = [0u8; 4096];
+    while !out.ends_with(b"ready\n") {
+        let n = p.stdout.as_mut().unwrap().read(&mut buf).unwrap();
+        assert!(n != 0, "ended before `ready`: {}", String::from_utf8_lossy(&out));
+        out.extend_from_slice(&buf[..n]);
+    }
+    let mut ticks = Vec::new();
+    for e in std::fs::read_dir(format!("/proc/{}/task", p.id())).unwrap().flatten() {
+        let stat = std::fs::read_to_string(e.path().join("stat")).unwrap_or_default();
+        // (after the name, in parentheses: the fields from the 3rd; the
+        // 14th the ticks in user mode)
+        if let Some(t) = stat.rsplit_once(')').and_then(|(_, r)| r.split_whitespace().nth(11)).and_then(|v| v.parse().ok()) {
+            ticks.push(t);
+        }
+    }
+    drop(p.stdin.take());
+    assert!(p.wait().unwrap().success());
+    (String::from_utf8(out).unwrap(), ticks)
+}
+
+/// D762: a program that writes no `parallel` starts no thread, whatever
+/// the threads it may use (the program of an author: loops of 12 elements,
+/// 26 places, 8 threads asked for; every worker of the pool was started at
+/// the first loop, and each loop woke them: 551 us a run and 2.2 ms of
+/// processor on 8 threads, 301 us and 0.26 ms on one). A loop is shared
+/// among the threads only where the program says so. Without it `threads
+/// of a program without parallel`, 7 more than on one thread.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_without_parallel_starts_no_thread() {
+    let src = include_str!("data/brain.isc").replace("    return 0;\n}", "    print(\"ready\");\n    print(readStdinText());\n    return 0;\n}");
+    assert!(src.contains("readStdinText") && !src.contains("parallel"));
+    let bin = compile(&src, "par_none");
+    let (want, base) = paused(&bin, 1);
+    let (out, threads) = paused(&bin, 8);
+    assert_eq!(out, want);
+    assert_eq!(threads.len(), base.len(), "threads of a program without parallel, 8 asked for ({} with one)", base.len());
+}
+
+/// The program of the tests of `parallel`: 8 tasks of 60 million steps,
+/// the loop written as `the_loop`.
+#[cfg(target_os = "linux")]
+fn long_tasks(the_loop: &str, body: &str) -> String {
+    format!("function work(i: i64): i64 {{\n    return fold(iota(60000000), i, (a, x) => (a * 31 + x) % 1000003);\n}}\n\nfunction all(n: i64): i64[n] {{\n    return {};\n}}\n\naction main(args: string[k]): i32 {{\n    print({});\n    print(\"ready\");\n    print(readStdinText());\n    return 0;\n}}\n", body, the_loop)
+}
+
+/// D762: a loop written in a `parallel` is shared among the threads, from
+/// its first run: 8 tasks of 60 million steps on 8 threads, every worker
+/// started and no thread ran more than its task (by the processor each
+/// used: `a thread ran more than a task and a half`). The same loop
+/// without the word is run by the calling thread alone, no thread started.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_parallel_loop_is_shared_and_no_other() {
+    let plain = compile(&long_tasks("map(iota(8), (i) => work(i))", "map(iota(n), (i) => work(i))"), "par_plain");
+    let (want, base) = paused(&plain, 1);
+    let (out, threads) = paused(&plain, 8);
+    assert_eq!(out, want);
+    assert_eq!(threads.len(), base.len(), "threads of a loop without parallel ({} with one)", base.len());
+    for (name, the_loop) in [("prefix", "parallel map(iota(8), (i) => work(i))"), ("call", "parallel(map(iota(8), (i) => work(i)))")] {
+        let bin = compile(&long_tasks(the_loop, "map(iota(n), (i) => work(i))"), &format!("par_{}", name));
+        let (out, threads) = paused(&bin, 8);
+        assert_eq!(out, want, "{}", name);
+        assert_eq!(threads.len(), base.len() + 7, "{}: threads after a parallel loop of 8 long tasks ({} with one)", name, base.len());
+        let (most, total) = (*threads.iter().max().unwrap(), threads.iter().sum::<u64>());
+        assert!(most * 5 <= total, "{}: a thread ran more than a task and a half: {:?} ticks", name, threads);
+    }
+}
+
+/// D762: `parallel` marks the loops written in its expression, not those
+/// of the functions it calls: `parallel all(8)`, the loop of `all` written
+/// without the word, starts no thread; `all(8)` whose loop is written
+/// `parallel map` shares it, wherever it is called from.
+#[cfg(target_os = "linux")]
+#[test]
+fn parallel_marks_what_is_written_in_it() {
+    let around = compile(&long_tasks("parallel all(8)", "map(iota(n), (i) => work(i))"), "par_around_call");
+    let (want, base) = paused(&around, 1);
+    let (out, threads) = paused(&around, 8);
+    assert_eq!(out, want);
+    assert_eq!(threads.len(), base.len(), "threads of `parallel` around a call ({} with one)", base.len());
+    let inside = compile(&long_tasks("all(8)", "parallel map(iota(n), (i) => work(i))"), "par_in_function");
+    let (out, threads) = paused(&inside, 8);
+    assert_eq!(out, want);
+    assert_eq!(threads.len(), base.len() + 7, "threads of a function whose loop is parallel ({} with one)", base.len());
 }

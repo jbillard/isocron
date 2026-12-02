@@ -22,7 +22,7 @@ function check(t: Tree): i64 {
 // the trees of one depth, built and checked in parallel
 function line(maxDepth: i64, depth: i64): string {
     const iterations = 1 << (maxDepth - depth + MIN_DEPTH);
-    const total = sum(map(iota(iterations), (i) => check(bottomUp(depth))));
+    const total = parallel sum(map(iota(iterations), (i) => check(bottomUp(depth))));
     return `${iterations}\t trees of depth ${depth}\t check: ${total}`;
 }
 
@@ -36,7 +36,7 @@ action main(args: string[k]): i32 {
     print(`stretch tree of depth ${stretch}\t check: ${check(bottomUp(stretch))}`);
     const longLived = bottomUp(maxDepth);
     const depths = map(iota((maxDepth - MIN_DEPTH) / 2 + 1), (k) => MIN_DEPTH + 2 * k);
-    print(map(depths, (d) => line(maxDepth, d)).join("\n"));
+    print(parallel map(depths, (d) => line(maxDepth, d)).join("\n"));
     print(`long lived tree of depth ${maxDepth}\t check: ${check(longLived)}`);
     return 0;
 }

@@ -10,7 +10,7 @@ use crate::{Diagnostic, Result, Span};
 /// Words that cannot name a variable or a function.
 const RESERVED: &[&str] = &[
     "function", "action", "const", "let", "var", "return", "if", "else", "match", "type", "import", "export", "declare",
-    "true", "false", "size", "with", "fn",
+    "true", "false", "size", "with", "fn", "parallel",
 ];
 
 /// Is `w` the name of a scalar type (`f64`, `u8`, ...)?
@@ -1104,6 +1104,18 @@ impl P<'_> {
         if self.eat(S::Tilde) {
             let e = self.unary()?;
             return Ok(Expr { kind: ExprKind::Unary(UnOp::BitNot, Box::new(e)), span });
+        }
+        // `parallel e`, `parallel(e)`: the loops written in `e` are shared
+        // among the threads of the program (D762). The primitive, with the
+        // place where `e` ends: the loops written between the word and
+        // that place are its own, not those of a function called there.
+        if matches!(self.peek(), T::Ident(w) if w == "parallel") {
+            self.bump();
+            let e = self.unary()?;
+            let end = self.span();
+            let int = |v: u32| Expr { kind: ExprKind::Int { value: v as u128, neg: false, suffix: None }, span };
+            let callee = Expr { kind: ExprKind::Var("parallel".into()), span };
+            return Ok(Expr { kind: ExprKind::Call(Box::new(callee), vec![e, int(end.line), int(end.col)]), span });
         }
         self.postfix()
     }

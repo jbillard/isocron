@@ -267,7 +267,7 @@
         },
         {
           "name": "keyword.other.isocron",
-          "match": "\\b(?:as|declare|extends|with|size|fn)\\b"
+          "match": "\\b(?:as|declare|extends|with|size|fn|parallel)\\b"
         }
       ]
     },

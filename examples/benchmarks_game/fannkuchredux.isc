@@ -99,7 +99,7 @@ action main(args: string[k]): i32 {
     const total = factorial(n);
     const fact = factorial(n - 1);
     const chunks = (total + CHUNK - 1) / CHUNK;
-    const results = map(iota(chunks), (c) => chunk(n, c * CHUNK, Math.min(CHUNK, total - c * CHUNK), fact, identity));
+    const results = parallel map(iota(chunks), (c) => chunk(n, c * CHUNK, Math.min(CHUNK, total - c * CHUNK), fact, identity));
     const [checksum, most] = reduce(results, (a, b) => {
         const [s1, m1] = a;
         const [s2, m2] = b;

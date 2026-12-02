@@ -387,7 +387,7 @@ fn arrays_made_by_parts_are_reported_so() {
     let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/benchmarks_game/revcomp.isc")).unwrap();
     let es = report(&src);
     let line_of = |needle: &str| src.lines().position(|l| l.contains(needle)).unwrap() as u32 + 1;
-    let (lines, bases) = (line_of("return map(iota(length)"), line_of("const bases = "));
+    let (lines, bases) = (line_of("return parallel map(iota(length)"), line_of("const bases = "));
     assert!(!find(&es, "blocks", lines).is_empty(), "{}", dump(&es));
     assert!(!find(&es, "windows", bases).is_empty(), "{}", dump(&es));
     assert!(find(&es, "alloc", lines).is_empty() && find(&es, "alloc", bases).is_empty(), "{}", dump(&es));

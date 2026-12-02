@@ -16,7 +16,7 @@ function complements(): u8[256] {
 // the bytes of m bases in lines of 60, `base(i)` the base i
 function lines(m: i64, base: (i: i64) => u8): u8[k] {
     const length = m + (m + 59) / 60;
-    return map(iota(length), (q) => q % 61 == 60 || q == length - 1 ? 10u8 : base(q / 61 * 60 + q % 61));
+    return parallel map(iota(length), (q) => q % 61 == 60 || q == length - 1 ? 10u8 : base(q / 61 * 60 + q % 61));
 }
 
 // the position of the first newline from i
@@ -32,7 +32,7 @@ action records(data: u8[n], heads: i64[h], table: u8[256], r: i64): void {
     const end = r + 1 < h ? heads[r + 1] : n;
     const eol = lineEnd(data, start);
     printBytes(data.slice(start, eol + 1));
-    const bases = data.slice(eol + 1, end).filter((b) => b != 10u8);
+    const bases = parallel data.slice(eol + 1, end).filter((b) => b != 10u8);
     const m = bases.length;
     printBytes(lines(m, (i) => table[i64(bases[m - 1 - i])]));
     return records(data, heads, table, r + 1);
@@ -40,7 +40,7 @@ action records(data: u8[n], heads: i64[h], table: u8[256], r: i64): void {
 
 action main(args: string[k]): i32 {
     const data = readStdin();
-    const heads = filter(iota(data.length), (i) => data[i] == 62u8);
+    const heads = parallel filter(iota(data.length), (i) => data[i] == 62u8);
     records(data, heads, complements(), 0);
     return 0;
 }

@@ -191,6 +191,7 @@ fn prim_by_name(name: &str) -> Option<Prim> {
         "toFixed" => Prim::ToFixed,
         "readStdin" => Prim::ReadStdin,
         "readStdinText" => Prim::ReadStdinText,
+        "parallel" => Prim::Parallel,
         "readStdinLines" => Prim::ReadStdinLines,
         "argsort" => Prim::ArgSort,
         "Number" => Prim::JsNumber,
@@ -2895,6 +2896,7 @@ impl<'g> FnCx<'g> {
             Prim::Sys(_) | Prim::Kernel(_) => unreachable!(),
             Prim::Zeros | Prim::Clock | Prim::ReadStdin | Prim::ReadStdinText | Prim::ReadStdinLines => 0,
             Prim::Iota | Prim::Sqrt | Prim::Convert(_) | Prim::ReadF64 | Prim::ReadF32 | Prim::ReadBytes | Prim::Print | Prim::IsPure => 1,
+            Prim::Parallel => 3,
             Prim::Math(f) => f.arity(),
             Prim::StrLen | Prim::Bytes | Prim::StringOf | Prim::ToString | Prim::LeadingZeros | Prim::FloatBits | Prim::BitsFloat | Prim::BitsFloat32 | Prim::Words => 1,
             Prim::Concat | Prim::MulHigh => 2,
@@ -3196,6 +3198,13 @@ impl<'g> FnCx<'g> {
             Prim::Clock => Ok(mk(vec![], Ty::Int(IntKind::U64), self)),
             // whether the function given is pure: a constant of each call
             // compiled (D386)
+            // the value and the type of its argument (D762)
+            Prim::Parallel => {
+                let x = self.check(&args[0], None)?;
+                let (line, col) = (self.check(&args[1], None)?, self.check(&args[2], None)?);
+                let t = x.ty.clone();
+                Ok(mk(vec![x, line, col], t, self))
+            }
             Prim::IsPure => {
                 let f = self.check(&args[0], None)?;
                 if !matches!(self.shallow(&f.ty), Ty::Fn(..)) {

@@ -9,11 +9,11 @@ function a(i: i64, j: i64): f64 {
 
 // A u and A^T u: each row in parallel, each sum in a fixed order
 function times(u: f64[n]): f64[n] {
-    return map(iota(n), (i) => sum(map(iota(n), (j) => a(i, j) * u[j])));
+    return parallel map(iota(n), (i) => sum(map(iota(n), (j) => a(i, j) * u[j])));
 }
 
 function timesTransposed(u: f64[n]): f64[n] {
-    return map(iota(n), (i) => sum(map(iota(n), (j) => a(j, i) * u[j])));
+    return parallel map(iota(n), (i) => sum(map(iota(n), (j) => a(j, i) * u[j])));
 }
 
 function timesAtA(u: f64[n]): f64[n] {

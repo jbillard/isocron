@@ -240,6 +240,8 @@ pub struct Lower<'p> {
     in_prelude: bool,
     shapes: Vec<Shape>,
     copy_reasons: Vec<(Span, String)>,
+    /// The `parallel` met (`Program::parallels`).
+    parallels: Vec<(Span, u32, u32)>,
     /// The recursive functions lowered so far, by function and type
     /// arguments (D102); `None` while its body is lowered.
     specs: HashMap<(FnId, Vec<Ty>, Vec<Option<FnKey>>), u32>,
@@ -321,6 +323,7 @@ impl<'p> Lower<'p> {
             in_prelude: false,
             shapes: Vec::new(),
             copy_reasons: Vec::new(),
+            parallels: Vec::new(),
             specs: HashMap::new(),
             fns: Vec::new(),
             rets: Vec::new(),
@@ -450,7 +453,7 @@ pub fn probe(p: &TProgram, id: FnId, type_args: Vec<Ty>) -> R<Program> {
     let recs = l.recs.into_inner().into_iter().map(|r| r.expect("a recursive type laid out")).collect();
     let sums = sum_slots(&l.sum_types.borrow(), &l.plain_tuples.borrow());
     let text_fns = fns.len() as u32;
-    Ok(Program { files: Vec::new(), args, drop_args: false, copy_reasons: l.copy_reasons, fns, recs, body, vars: l.vars, shapes: l.shapes, choices: l.choices, reassoc_fns: l.reassoc_fns, externs: extern_fns(p), sys_paths: Default::default(), sum_slots: sums, views: Default::default(), runs: Vec::new(), stdin_check: None, int_text: None, float_text: None, float_name: None, fixed_text: None, digit_words: None, case_text: None, text_fns, kernel: None, argsort_fn: None })
+    Ok(Program { files: Vec::new(), args, drop_args: false, copy_reasons: l.copy_reasons, parallels: l.parallels, fns, recs, body, vars: l.vars, shapes: l.shapes, choices: l.choices, reassoc_fns: l.reassoc_fns, externs: extern_fns(p), sys_paths: Default::default(), sum_slots: sums, views: Default::default(), runs: Vec::new(), stdin_check: None, int_text: None, float_text: None, float_name: None, fixed_text: None, digit_words: None, case_text: None, text_fns, kernel: None, argsort_fn: None })
 }
 
 pub fn lower(p: &TProgram) -> R<Program> {
@@ -568,6 +571,7 @@ fn lower_pass<'p>(p: &'p TProgram, l: &mut Lower<'p>) -> R<Program> {
         args,
         drop_args: false,
         copy_reasons: std::mem::take(&mut l.copy_reasons),
+        parallels: std::mem::take(&mut l.parallels),
         fns,
         recs,
         body,
@@ -2140,6 +2144,33 @@ impl<'p> Lower<'p> {
             TExprKind::Call { callee: Callee::Fn { id, .. }, .. } if self.p.recursive[*id] => {
                 poc(e.span, "a function returned by a recursive function (SPEC section 11)")
             }
+            // a function returned by a lambda (D764: `const add = (a) => (b)
+            // => a + b;` then `add(1)`): as for a function (D152), the
+            // lambda is developed where it is called, its arguments
+            // computed once
+            TExprKind::Call { callee: Callee::Value(fx), args, size_checks } if size_checks.is_empty() => match self.fn_value(env, fx)? {
+                FuncVal::Lambda { params, body, env: cenv, .. } => {
+                    let a = self.args(env, args)?;
+                    let mut env2: Env<'p> = (*cenv).clone();
+                    for (p, a) in params.iter().zip(a.into_iter()) {
+                        match a {
+                            Arg::Val(x) => {
+                                let local = &self.p.fns[env2.fn_id].locals[*p as usize];
+                                let v = self.new_var(&local.name, x.ty.clone());
+                                env2.locals.insert(*p, Binding::Var(v));
+                                let (lt, xt) = (local.ty.clone(), x.ty.clone());
+                                self.bind_sizes(&mut env2, &lt, Expr::var(v, xt, e.span));
+                                self.hoisted.push((v, x));
+                            }
+                            Arg::Func(f) => {
+                                env2.locals.insert(*p, Binding::Func(f));
+                            }
+                        }
+                    }
+                    self.fn_value(&mut env2, body)
+                }
+                _ => poc(e.span, "a function computed by an expression"),
+            },
             TExprKind::Block(stmts, last) => {
                 let mut env2 = env.clone();
                 for st in stmts.iter() {
@@ -2896,6 +2927,16 @@ impl<'p> Lower<'p> {
         }
         let kind = match p {
             // a constant of each call compiled (D386)
+            // `parallel e` (D762): `e`, and the place of what is written in it
+            Prim::Parallel => {
+                let mut x = self.expr(env, &args[0])?;
+                x.place_library_at(span);
+                match (&self.expr(env, &args[1])?.kind, &self.expr(env, &args[2])?.kind) {
+                    (ExprKind::Lit(Lit::Int(l)), ExprKind::Lit(Lit::Int(c))) => self.parallels.push((span, *l as u32, *c as u32)),
+                    _ => return internal(span, "parallel: the end of its expression"),
+                }
+                return Ok(x);
+            }
             Prim::IsPure => {
                 let fv = self.fn_value(env, &args[0])?;
                 return Ok(Expr::new(ExprKind::Lit(Lit::Bool(self.fn_pure(&fv))), Type::Bool, span));

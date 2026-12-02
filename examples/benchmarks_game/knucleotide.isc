@@ -52,16 +52,16 @@ function occurrences(codes: i64[n], query: string): string {
 
 action main(args: string[k]): i32 {
     const lines = readStdinLines();
-    const heads = filter(iota(lines.length), (i) => lines[i].startsWith(">"));
+    const heads = parallel filter(iota(lines.length), (i) => lines[i].startsWith(">"));
     const three = filter(heads, (i) => lines[i].startsWith(">THREE"))[0];
     const after = filter(heads, (i) => i > three);
     const end = after.length > 0 ? after[0] : lines.length;
     const sequence = lines.slice(three + 1, end).join("");
-    const codes = map(bytes(sequence), code);
+    const codes = parallel map(bytes(sequence), code);
     print(frequencies(codes, 1));
     print("");
     print(frequencies(codes, 2));
     print("");
-    print(QUERIES.map((q) => occurrences(codes, q)).join("\n"));
+    print(parallel QUERIES.map((q) => occurrences(codes, q)).join("\n"));
     return 0;
 }

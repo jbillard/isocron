@@ -4526,13 +4526,15 @@ fn thread_count() -> usize {
     for s in &SHARES {
         s.gen.store(gen, Ordering::Relaxed);
     }
-    SLEEP.start_gen.store(gen, Ordering::Release);
-    for k in 1..n {
-        start_worker(k);
-    }
+    // (D762) no worker started here: a program that shares no loop has
+    // none (`parallel_job` starts them at the first job)
     JOB.threads.store(n, Ordering::Release);
     n
 }
+
+/// The workers of the pool are started (D762): at the first job given to
+/// it, by its caller, before the job is published.
+static STARTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// # Safety
 /// A job published by `parallel_job` and not ended: this thread counted
@@ -4833,133 +4835,31 @@ fn stamp() -> u64 {
     0
 }
 
-/// The cycles of a job given to the pool and waited for, measured on the
-/// machine the program runs on at the first loop that chooses (D691): the
-/// shortest of 16 empty jobs; 0 before.
-static POOL_COST: AtomicU64 = AtomicU64::new(0);
-
-/// A task that does nothing (the measure of POOL_COST).
-unsafe extern "C" fn nothing(_ctx: *mut c_void, _i: i64) {}
-
-/// The cycles of a run on the pool above which a loop is never run alone on
-/// the calling thread, and below which it always is (D357, D691): twenty
-/// times what giving a job to the pool costs on this machine (POOL_COST),
-/// the size from which that cost is 5 % of the loop at most. On the machine
-/// of D357 a job cost about 1 µs, and this was 20 µs (64000 cycles at 3.2
-/// GHz); it follows the machine: its cores, its caches, the time to wake its
-/// threads.
-fn seq_never() -> u64 {
-    let c = POOL_COST.load(Ordering::Relaxed);
-    if c != 0 {
-        return 20 * c;
-    }
-    let mut best = u64::MAX;
-    for _ in 0..16 {
-        let t0 = stamp();
-        // SAFETY: a task that reads nothing, its context empty (P1)
-        unsafe { parallel_for(thread_count() as i64, nothing, core::ptr::null_mut(), 0, false, false) };
-        best = best.min(stamp().wrapping_sub(t0));
-    }
-    let c = best.max(1);
-    POOL_COST.store(c, Ordering::Relaxed);
-    20 * c
-}
-/// The runs between two tries of the mode that was slower.
-const RETRY: u64 = 256;
-/// The runs of a loop on the pool before it is tried on the calling thread:
-/// a try costs up to the work of all the threads on one (four runs), which
-/// a loop run a few hundred times never gains back (D357: fasta 3.3 %
-/// slower with tries after 16 runs, its time back without them); after 256
-/// runs a try costs at most 1.6 % of them.
-const RUNS_BEFORE_TRY: u64 = 256;
-
-/// A parallel loop at a place of the program (D357, D691), `mode` that of
+/// A parallel loop at a place of the program, `mode` that of
 /// `isc_parallel_for` (0), `isc_parallel_for_dynamic` (1) or
-/// `isc_parallel_for_fill` (2):
-/// `site` keeps the cycles of its runs on the pool and of its runs on the
-/// calling thread (averages), its runs, and whether its last run was alone.
-/// On the pool for its first RUNS_BEFORE_TRY runs; then alone while its runs
-/// on the pool take less than `seq_never()` cycles (D691: what the pool saves
-/// there is less than what it costs after the loop, unmeasured), the pool
-/// tried again by two runs every RETRY runs; a job given to the pool and
-/// waited for costs about 1 µs (16 elements of 10 steps 96 ns on one
-/// thread, 1088 ns on four; 16 of 1000 steps 2247 against 1264). The tasks
-/// write each its own results, whatever the thread (D121): the same results
-/// either way.
+/// `isc_parallel_for_fill` (2), and 4 more for a loop written outside any
+/// `parallel` (D762): that one is run here, its tasks in turn, by the
+/// thread that reaches it; the others are given to the pool at each run
+/// (the program says which loops are shared: no run is timed, nothing is
+/// kept of the runs before, as D357 and D691 did to choose for it). The
+/// tasks write each its own results, whatever the thread (D121): the same
+/// results either way. `site`: four words of the program for this loop,
+/// not read any more.
 ///
 /// # Safety
 /// `task` and `ctx` as P1; `ctx_bytes` the size of the context, which may
-/// then be copied, or -1; `site` the four atomic words of this loop, a
-/// static of the program.
+/// then be copied, or -1.
 #[no_mangle]
-pub unsafe extern "C" fn isc_parallel_for_site(n: i64, task: Task, ctx: *mut c_void, ctx_bytes: i64, site: *const [AtomicU64; 4], mode: i32) {
-    // SAFETY: the four words of this loop (the contract)
-    let [par, seq, runs, last] = unsafe { &*site };
-    let (dynamic, contiguous) = (mode == 1, mode == 2);
-    // one task: run here, in a task too (the pool busy), where
-    // `parallel_job` would offer it to the idle threads and run it here all
-    // the same (D754: the loops of a server, in a task each)
-    if n == 1 {
-        // SAFETY: the task with its context, its only `i` (P1)
-        unsafe { task(ctx, 0) };
-        return;
-    }
-    // a loop inside a task (the pool busy): neither the pool nor the
-    // calling thread to choose, no clock read, nothing written to the words
-    // of the site (D410: written at each loop by each thread of a server,
-    // their line taken from one core to the other, 12.01 % of its cycles)
-    if BUSY.load(Ordering::Relaxed) {
-        // SAFETY: the contract of this function
-        return unsafe { parallel_for(n, task, ctx, ctx_bytes, dynamic, contiguous) };
-    }
-    // one element, or one thread: nothing to choose, no clock read, nothing
-    // written to the words of the site (D460: two `rdtsc` and an atomic add
-    // at each loop, 3.6 % of `json.parse` on one thread)
-    if n <= 1 || thread_count() == 1 {
+pub unsafe extern "C" fn isc_parallel_for_site(n: i64, task: Task, ctx: *mut c_void, ctx_bytes: i64, _site: *const [AtomicU64; 4], mode: i32) {
+    if n == 1 || mode & 4 != 0 {
         for i in 0..n {
             // SAFETY: the task with its context, each `i` once (P1)
             unsafe { task(ctx, i) };
         }
         return;
     }
-    let t0 = stamp();
-    if t0 == 0 {
-        // SAFETY: the contract of this function
-        return unsafe { parallel_for(n, task, ctx, ctx_bytes, dynamic, contiguous) };
-    }
-    let (tp, ts) = (par.load(Ordering::Relaxed), seq.load(Ordering::Relaxed));
-    let k = runs.fetch_add(1, Ordering::Relaxed);
-    let small = tp != 0 && k >= RUNS_BEFORE_TRY && tp < seq_never();
-    // (D691) a loop whose runs on the pool are under `seq_never()` runs alone,
-    // whatever its runs alone measure: there the pool saves at most a few
-    // µs, and a run on it leaves what its tasks made in the caches and the
-    // heaps of the other cores, which the code after the loop brings back
-    // and frees from afar, a cost no measure of the loop sees (the editor of
-    // isocron-ui: its loops of 20 to 64 tasks each faster on the pool by
-    // their own measures, each key 58 µs on 8 threads, 31 on one, 34 with
-    // every loop alone); the pool tried again by two runs every RETRY runs,
-    // so that a loop grown past `seq_never()` goes back to it
-    let alone = small && k % RETRY < RETRY - 2;
-    // each time an average of the runs, seven eighths the one before: one
-    // run slowed by the system does not turn the loop over for RETRY runs
-    let mean = |old: u64, t: u64| if old == 0 { t.max(1) } else { (old * 7 + t) / 8 }.max(1);
-    if alone {
-        for i in 0..n {
-            // SAFETY: the task with its context, each `i` once (P1)
-            unsafe { task(ctx, i) };
-        }
-        seq.store(mean(ts, stamp().wrapping_sub(t0)), Ordering::Relaxed);
-        last.store(1, Ordering::Relaxed);
-    } else {
-        // SAFETY: the contract of this function
-        unsafe { parallel_for(n, task, ctx, ctx_bytes, dynamic, contiguous) };
-        // a run of the pool counted only when the run before was one too:
-        // after runs alone the threads sleep, and the first run pays for
-        // waking them (D357: 12209 cycles for 16 elements of 10 steps)
-        if last.swap(0, Ordering::Relaxed) == 0 {
-            par.store(mean(tp, stamp().wrapping_sub(t0)), Ordering::Relaxed);
-        }
-    }
+    // SAFETY: the contract of this function
+    unsafe { parallel_for(n, task, ctx, ctx_bytes, mode & 3 == 1, mode & 3 == 2) }
 }
 
 /// `isc_parallel_for` whose tasks fill an array, each its own part (D254):
@@ -5034,6 +4934,16 @@ unsafe fn parallel_job(n: i64, task: Task, ctx: *mut c_void, ctx_bytes: i64, dyn
         // SAFETY: the contract of this function
         unsafe { nested_for(n, task, ctx) };
         return;
+    }
+    // (D762) the workers, at the first job: they wait for the generation
+    // after this one, the job published below
+    #[cfg(any(not(target_os = "wasi"), isc_wasm_threads))]
+    if !STARTED.load(Ordering::Relaxed) {
+        STARTED.store(true, Ordering::Relaxed);
+        SLEEP.start_gen.store(GEN.gen.load(Ordering::Acquire), Ordering::Release);
+        for k in 1..threads {
+            start_worker(k);
+        }
     }
     // the context in the job line when it fits (see JobLine); the workers
     // are all waiting, nobody reads it

@@ -1097,3 +1097,28 @@ action main(args: string[k]): i32 {
     }
     checked_clean(src, "loop_given", &[]);
 }
+
+/// D764: a lambda that returns a function, as a `function` does (D152):
+/// `const add = (a) => (b) => a + b;` then `add(1)`, `add(i)(100)`; a
+/// lambda given a function that returns one; a lambda that returns one of
+/// two. The lambda is developed where it is called, its arguments
+/// computed once. Before: `a function computed by an expression is not
+/// supported in the POC`, where the same written as a `function` was
+/// compiled (a program of the author's worked around it).
+#[test]
+fn functions_returned_by_lambdas() {
+    let src = "action main(args: string[k]): i32 {
+    const add = (a: i64) => (b: i64) => a + b;
+    const inc = add(1);
+    print(map(iota(4), (i) => inc(i)));
+    print(map(iota(4), (i) => add(i)(100)));
+    const twice = (f: (i64) => i64) => (x: i64) => f(f(x));
+    const g = twice((x) => x * 3);
+    print(map(iota(4), (i) => g(i)));
+    const pick = (c: boolean) => c ? ((x: i64) => x + 1) : ((x: i64) => x - 1);
+    print(map(iota(4), (i) => pick(i % 2 == 0)(i)));
+    return 0;
+}
+";
+    agree(src, "fn_returned_by_lambdas", &[], "[1, 2, 3, 4]\n[100, 101, 102, 103]\n[0, 9, 18, 27]\n[1, 0, 3, 2]\n");
+}

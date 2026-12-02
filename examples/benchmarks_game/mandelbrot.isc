@@ -28,7 +28,7 @@ function byte(n: i64, y: i64, x0: i64): u8 {
 }
 
 function pixels(n: size, nb: size): u8[n * nb] {
-    return map(iota(n * nb), (i) => byte(n, i / nb, 8 * (i % nb)));
+    return parallel map(iota(n * nb), (i) => byte(n, i / nb, 8 * (i % nb)));
 }
 
 action main(args: string[k]): i32 {

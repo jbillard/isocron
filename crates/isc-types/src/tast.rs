@@ -61,6 +61,10 @@ pub enum Prim {
     /// each call compiled; in the first branch of `if (isPure(h))`, `h` is
     /// a pure function.
     IsPure,
+    /// `parallel e` (D762): the value of `e`, the loops written in `e`
+    /// shared among the threads of the program; with the line and the
+    /// column where `e` ends.
+    Parallel,
     /// `scan(x, op, e)`: the inclusive cumulation, from left to right.
     Scan,
     /// `filter(x, p)`: the elements where `p` is true, in order.

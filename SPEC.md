@@ -34,7 +34,7 @@ Nom : **Isocron** (« de durée égale »). C'est un nom d'intention : le langag
 1. Le programmeur décrit **quoi** calculer ; le langage interdit ce qui empêche le compilateur de décider **comment**.
 2. Aucun coût caché : toute copie, allocation ou comptage de références non garanti apparaît dans le memory report.
 3. Les garanties de performance sont optionnelles, écrites par le programmeur, et vérifiées à la compilation.
-4. Par défaut, un programme donne le même résultat au bit près, quel que soit le nombre de cœurs.
+4. Par défaut, un programme donne le même résultat au bit près, quel que soit le nombre de cœurs. Il n'en utilise qu'un tant qu'il ne l'écrit pas : seules les boucles écrites dans un `parallel` sont partagées entre les cœurs (section 6, décision D762).
 5. Toute garantie repose sur une règle écrite dans cette spécification, jamais sur une heuristique du compilateur.
 
 ### Convention de lecture
@@ -74,7 +74,7 @@ La syntaxe reprend celle de TypeScript (D148) : accolades, `;` obligatoires, `co
 - Littéraux : entiers `42`, `0xFF`, `1_000_000` ; flottants `3.14`, `1e-9` ; booléens `true`, `false` ; chaînes `"..."` ou `'...'` ; gabarits `` `n = ${n}` `` (D150), sur plusieurs lignes si besoin ; entiers de taille quelconque `123n`, `0xffn` (`bigint`, D156) ; expressions régulières `/source/drapeaux` (D157), là où une expression commence (au début, après `return` ou après tout signe sauf `)`, `]`, `}` et la fin d'un gabarit ; ailleurs `/` est la division), drapeaux parmi `g`, `i`, `m`, `s`, `u`. Le type des littéraux numériques est fixé par le contexte (section 4).
 - Suffixes de type facultatifs : `42u8`, `1.0f32`.
 - Un opérateur entre parenthèses est une fonction : `(+)`, `(*)`, `(&&)`.
-- Mots réservés : `function`, `action`, `declare`, `type`, `const`, `return`, `if`, `else`, `match`, `import`, `export`, `true`, `false`, `size`, `with`. `let`, `var` et `fn` sont réservés pour donner un message clair.
+- Mots réservés : `function`, `action`, `declare`, `type`, `const`, `return`, `if`, `else`, `match`, `import`, `export`, `true`, `false`, `size`, `with`, `parallel`. `let`, `var` et `fn` sont réservés pour donner un message clair.
 - Décorateurs : `@requireNoAlloc`, `@requireFused`, `@requireTail`, `@allowReassoc`, `@cold`, `@noInline`, placés avant `function`. `@requireTail`, `@requireNoAlloc`, `@cold` et `@noInline` se placent aussi avant `action` (D605) ; les deux autres portent sur les valeurs d'une fonction et sont refusés sur une action.
 
 ### Grammaire (EBNF)
@@ -133,7 +133,7 @@ BINOP        = "||" | "&&" | "|" | "^" | "&" | "==" | "===" | "!=" | "!=="
              | "+" | "-" | "*" | "/" | "%" ;
 power        = unary [ "**" power_right ] ;
 power_right  = unary [ "**" power_right ] ;
-unary        = ( "-" | "!" ) unary | postfix ;
+unary        = ( "-" | "!" | "parallel" ) unary | postfix ;
 postfix      = primary { "(" [ args ] ")" | "[" expr "]" | "." IDENT
                        | "as" "const" } ;
 primary      = LITERAL | STRING | BIGINT | REGEX | template | IDENT
@@ -307,7 +307,7 @@ Le langage est strict et pur : chaque argument est entièrement calculé avant l
 
 Toutes les boucles s'écrivent avec ces primitives ; le tableau est toujours le premier argument, pour permettre l'écriture en méthode `x.f(…)` (section 3).
 
-| Primitive | Type | Sémantique | Parallèle |
+| Primitive | Type | Sémantique | Partageable par `parallel` |
 | --- | --- | --- | --- |
 | `map(x, f)` | `(T[n], (T) => U) => U[n]` | applique `f` à chaque élément | oui |
 | `zip(a, b)` | `(A[n], B[n]) => [A, B][n]` | associe deux tableaux ; une vue, coût nul en colonnes | — |
@@ -322,6 +322,22 @@ Toutes les boucles s'écrivent avec ces primitives ; le tableau est toujours le 
 | `zeros()` | `() => T[n]` avec `T extends Num` | taille déduite du type attendu | oui |
 | `x[i]` | `(T[n], entier) => T` | lecture, bornes vérifiées | — |
 | `x.with(i, v)` | `(T[n], entier, T) => T[n]` | nouveau tableau où `i` vaut `v` (section 8) | — |
+
+### Boucles partagées entre les cœurs : `parallel` (décision D762)
+
+Une boucle s'exécute sur le thread qui l'atteint. Elle n'est partagée entre les cœurs que si le programme l'écrit : `parallel e` (ou `parallel(e)`) rend la valeur de `e`, et les boucles **écrites dans `e`** sont partagées entre les threads du pool.
+
+```ts
+const rows = parallel map(iota(n), (i) => sum(map(iota(n), (j) => a(i, j) * u[j])));
+```
+
+- **Ce que le mot couvre** : les primitives de tableaux et les opérations élément par élément écrites entre le mot et la fin de son expression, et les fonctions de la bibliothèque standard appelées là (`sum`, `dot`, `mean`…), qui sont des boucles au même titre. `parallel` est un opérateur préfixe, de la priorité de `-` unaire : `parallel a + b` ne couvre que `a` ; écrire `parallel (a + b)`.
+- **Ce qu'il ne couvre pas** : le corps d'une fonction du programme appelée dans `e`. Une fonction décide pour ses propres boucles, là où elles sont écrites ; `parallel f(x)` ne change rien à celles de `f`.
+- **Boucles imbriquées** : dans une boucle partagée, chaque élément est calculé par un thread ; les boucles écrites à l'intérieur s'exécutent sur ce thread, et celles qui sont elles-mêmes dans le `parallel` sont offertes aux threads libres.
+- **Fusion** : une boucle écrite dans un `parallel` reste partagée quand elle est fusionnée avec une boucle qui la lit (`const ys = parallel map(x, f)` puis `sum(ys)` : une seule boucle, partagée).
+- **Le résultat ne change pas** : avec ou sans le mot, et quel que soit le nombre de cœurs, un programme donne les mêmes bits (section 10) ; le mot ne décide que du temps.
+- **Aucun thread sans le mot** : un programme qui n'écrit aucun `parallel` ne démarre aucun thread du pool. Les threads sont démarrés à la première boucle partagée ; leur nombre est celui des processeurs que le système accorde au programme, ou `$ISC_THREADS`.
+- **Aucun choix caché** : le compilateur et le runtime ne décident pas, à la place du programme, de partager une boucle ou non, ni d'après sa taille ni d'après des mesures (les règles D357 et D691 sont retirées). Restent hors de cette règle `mapParallel` et les serveurs (section 12), qui sont explicites par leur nom, et certaines fonctions de la bibliothèque sur de très grandes entrées (lecture par lignes, remplacement, regroupement, jointure au-delà d'un mébioctet), inchangées.
 
 ### Précisions
 
@@ -549,7 +565,7 @@ reduce(x[0..n]):
 Pourquoi cette forme :
 
 - **Vectorisable** : les 32 accumulateurs entrelacés correspondent à des registres SIMD. 32 `f64` remplissent quatre registres AVX-512 ou huit AVX2 : assez de chaînes de calcul indépendantes pour masquer la latence de l'addition flottante, ce que 16 accumulateurs ne permettent pas sur ces processeurs. Sur une cible qui a peu de registres (SSE : 16 registres de 2 `f64`), le compilateur met à jour les accumulateurs en plusieurs passes sur le bloc ; chaque accumulateur reçoit toujours ses éléments dans l'ordre, donc le résultat ne change pas.
-- **Parallélisable sans changer le résultat** : les blocs sont indépendants, chaque cœur traite des blocs entiers. Le résultat ne dépend pas du nombre de cœurs.
+- **Parallélisable sans changer le résultat** : les blocs sont indépendants ; dans un `parallel` (section 6), chaque cœur traite des blocs entiers. Le résultat ne dépend ni du nombre de cœurs ni de la présence du mot.
 - **Face à du C écrit simplement** : par défaut, GCC n'autorise pas la réassociation des opérations flottantes (`-fassociative-math` est désactivée, [documentation GCC](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html)). Une somme écrite comme une simple boucle doit donc garder l'ordre séquentiel. Nous en déduisons qu'elle n'est pas vectorisée ; c'est à vérifier dans l'assembleur pendant le POC.
 - **Limite honnête** : du C écrit à la main avec plusieurs accumulateurs obtient la même vectorisation. L'avantage d'Isocron est de ne pas avoir à l'écrire, pas un gain de vitesse impossible à obtenir en C.
 

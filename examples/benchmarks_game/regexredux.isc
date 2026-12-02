@@ -19,7 +19,7 @@ const VARIANTS = [
 action main(args: string[k]): i32 {
     const data = readStdinText();
     const cleaned = data.replace(/^>.*\n|\n/mg, "");
-    print(VARIANTS.map((v) => `${v} ${countMatches(cleaned, RegExp(v, "ig"))}`).join("\n"));
+    print(parallel VARIANTS.map((v) => `${v} ${countMatches(cleaned, RegExp(v, "ig"))}`).join("\n"));
     const result = cleaned
         .replace(/tHa[Nt]/g, "<4>")
         .replace(/aND|caN|Ha[DS]|WaS/g, "<3>")

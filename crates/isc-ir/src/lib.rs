@@ -551,6 +551,11 @@ pub struct Program {
     /// Why each `Copy` was inserted, in evaluation order, for the memory
     /// report (D98).
     pub copy_reasons: Vec<(isc_syntax::Span, String)>,
+    /// The `parallel` of the program (D762): the place of the word, and
+    /// the line and the column where its expression ends. A loop written
+    /// between the two is shared among the threads of the program; any
+    /// other is run by the thread that reaches it (`written_parallel`).
+    pub parallels: Vec<(isc_syntax::Span, u32, u32)>,
     /// The recursive functions (D102).
     pub fns: Vec<Function>,
     /// The recursive types (D103).
@@ -636,6 +641,13 @@ pub struct Program {
 }
 
 impl Program {
+    /// The place `at` is written in a `parallel` of the program (D762):
+    /// between the word and the end of its expression, in its file. The
+    /// body of a function called there is written elsewhere: its loops are
+    /// shared only if it says so itself.
+    pub fn written_parallel(parallels: &[(isc_syntax::Span, u32, u32)], at: isc_syntax::Span) -> bool {
+        parallels.iter().any(|&(from, line, col)| at.file == from.file && (at.line, at.col) >= (from.line, from.col) && (at.line, at.col) < (line, col))
+    }
     /// The functions of the allocator written in Isocron (D605): its three
     /// entries and what they call. They are in every program, called by
     /// the generated code alone.
@@ -718,6 +730,19 @@ impl Expr {
         }
         for c in self.children_mut() {
             c.mark_reassoc();
+        }
+    }
+    /// Places at `at` what, in this expression, is written in the prelude
+    /// or in a standard module (D762): the loops of `sum`, `dot`, `min`...
+    /// called in a `parallel` are written there for the program, as those
+    /// it writes itself (`Program::written_parallel`); the body of a
+    /// function of the program called there keeps its own place.
+    pub fn place_library_at(&mut self, at: Span) {
+        if !isc_syntax::is_program_file(self.span.file) {
+            self.span = at;
+        }
+        for c in self.children_mut() {
+            c.place_library_at(at);
         }
     }
     pub fn lit(l: Lit, ty: Type, span: Span) -> Expr {

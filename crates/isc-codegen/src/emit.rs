@@ -1131,6 +1131,8 @@ fn holds_owned(t: &Type) -> bool {
 // stopped).
 
 thread_local! {
+    /// The `parallel` of the program (D762, `written_parallel`).
+    static PARALLELS: std::cell::RefCell<Vec<(Span, u32, u32)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The functions of the program computed lane by lane in vector code.
     static SPMD: std::cell::RefCell<HashSet<u32>> = std::cell::RefCell::new(HashSet::new());
     /// While `lam_ok_replay` runs: the rules of vector code read by
@@ -1731,6 +1733,7 @@ fn emit_mode(p: &Program, opts: &Options, mode: Pre) -> R<(String, PreManifest, 
         return Err(format!("--lanes {}: V must be a power of two dividing {}", opts.lanes, BLOCK));
     }
     SPMD.with(|s| *s.borrow_mut() = spmd_fns(p));
+    PARALLELS.with(|s| *s.borrow_mut() = p.parallels.clone());
     BYTE_LOOKUP.with(|b| {
         b.set(matches!(opts.isa, Isa::Native | Isa::Avx512) && crate::backend::host_features().split(',').any(|f| f == "+avx512vbmi"))
     });
@@ -2437,6 +2440,46 @@ const NO_ARENA: u64 = 1 << 62;
 /// The bytes of the largest block of the kernel written in Isocron (16
 /// classes of 64 bytes); a larger one is the runtime's (D605).
 const KERNEL_SMALL: u64 = 1024;
+
+/// The word of a call in tail position (D763): `musttail` with `tailcc`
+/// and a result given in registers (none, a scalar, an array or a text),
+/// where LLVM then reuses the frame or refuses the module; `tail`, a wish,
+/// elsewhere (a larger result is given through memory: LLVM cannot make
+/// such a call a jump, and ends on `failed to perform tail call
+/// elimination on a call site marked musttail`: the editor of isocron-ui).
+/// With `tail` alone a function inlined into its caller lost the word when
+/// it had arrays on its stack (LLVM puts a `stackrestore` after it), and
+/// its call in tail position became a plain call: two functions that call
+/// each other in tail position, one of them with a `sum` of its array,
+/// kept a frame at each call (30 million calls: `stack overflow`, 3
+/// million with the frame of a loop made in the function).
+fn tail_word(cc: &str, ret: &str) -> &'static str {
+    if cc.trim() == "tailcc" && (!ret.starts_with('{') || ret == "{ ptr, i64 }") {
+        "musttail"
+    } else {
+        "tail"
+    }
+}
+
+/// `e` is written in a `parallel` of the program (D762): a loop that makes
+/// it is shared among the threads. So is a loop over one written there and
+/// made with it (`const ys = parallel map(...)` then `sum(ys)`, one loop
+/// for both: the `map` is still shared).
+fn written_parallel(e: &Expr) -> bool {
+    fn shared(e: &Expr, r: &[(Span, u32, u32)]) -> bool {
+        let over = |x: &Expr| matches!(x.kind, ExprKind::Map(..) | ExprKind::Reduce(..) | ExprKind::Fold(..) | ExprKind::Scan(..) | ExprKind::Filter(..)) && shared(x, r);
+        isc_ir::Program::written_parallel(r, e.span)
+            || match &e.kind {
+                ExprKind::Map(ins, _) => ins.iter().any(over),
+                ExprKind::Reduce(x, ..) | ExprKind::Fold(x, ..) | ExprKind::Scan(x, ..) | ExprKind::Filter(x, _) => over(x),
+                _ => false,
+            }
+    }
+    PARALLELS.with(|s| {
+        let r = s.borrow();
+        !r.is_empty() && shared(e, &r)
+    })
+}
 
 /// The texts of 1 to `KERNEL_TEXT_SMALL` bytes are blocks of the region of
 /// the texts of the allocator written in Isocron (`$kAllocText`, D718).
@@ -6684,11 +6727,12 @@ impl<'p> Gen<'p> {
             }
         };
         let ret = lt(&e.ty);
+        let tail = tail_word(cc, if abi.void() { "void" } else { &ret });
         if abi.void() {
-            self.emit(format!("tail call {}void @isc_fn_{}({})", cc, callee, vals.join(", ")));
+            self.emit(format!("{} call {}void @isc_fn_{}({})", tail, cc, callee, vals.join(", ")));
             self.emit("ret void");
         } else {
-            let r = self.ins(format!("tail call {}{} @isc_fn_{}({})", cc, ret, callee, vals.join(", ")));
+            let r = self.ins(format!("{} call {}{} @isc_fn_{}({})", tail, cc, ret, callee, vals.join(", ")));
             self.emit(format!("ret {} {}", ret, r));
         }
         let dead = self.label();
@@ -8073,7 +8117,7 @@ impl<'p> Gen<'p> {
                             f.to_string()
                         }
                     };
-                    let r = self.ins(format!("tail call {}{} @isc_fn_{}({})", self.fn_cc(), ret, callee, vals.join(", ")));
+                    let r = self.ins(format!("{} call {}{} @isc_fn_{}({})", tail_word(self.fn_cc(), &ret), self.fn_cc(), ret, callee, vals.join(", ")));
                     self.emit(format!("ret {} {}", ret, r));
                     let dead = self.label();
                     self.block(&dead);
@@ -9542,7 +9586,7 @@ impl<'p> Gen<'p> {
             // HEAVY_CHUNKS chunks per thread, taken in turn (`isc_parallel_for_dynamic`):
             // elements of very different costs (a loop whose length depends
             // on the element, D140) are shared out evenly (D143)
-            let t0 = self.ins("call i64 @isc_thread_count()".to_string());
+            let t0 = self.threads_of(written_parallel(e));
             let threads = self.ins(format!("mul i64 {}, {}", t0, HEAVY_CHUNKS));
             let t1 = self.ins(format!("add i64 {}, {}", n, threads));
             let t2 = self.ins(format!("sub i64 {}, 1", t1));
@@ -9583,7 +9627,7 @@ impl<'p> Gen<'p> {
         // the chunks of elements that are loops: taken by the threads as they
         // finish the one before (D145)
         // the blocks of the array: each thread its range of them (D254)
-        self.par_for(if heavy { 1 } else { 2 }, &c, &task, &ctx, &ctx_bytes);
+        self.par_for(written_parallel(e), if heavy { 1 } else { 2 }, &c, &task, &ctx, &ctx_bytes);
         if let Some(l) = ldone {
             self.br(&l);
             self.block(&l);
@@ -9597,10 +9641,25 @@ impl<'p> Gen<'p> {
     /// 0 every `threads`-th task to a thread, 1 chunks taken in turn
     /// (`isc_parallel_for_dynamic`), 2 a range for each thread
     /// (`isc_parallel_for_fill`).
-    fn par_for(&mut self, mode: i32, n: &str, task: &str, ctx: &str, ctx_bytes: &str) {
+    /// The threads a loop is cut for (D762): those of the program for a
+    /// loop written in a `parallel` (`par`), one for any other: it is made
+    /// as the program makes it on one thread, where it is.
+    fn threads_of(&mut self, par: bool) -> String {
+        if par {
+            self.ins("call i64 @isc_thread_count()".to_string())
+        } else {
+            "1".to_string()
+        }
+    }
+
+    /// `par` false: the loop is written outside any `parallel` (D762): 4
+    /// more in `mode`, its tasks are run in turn by the thread that reaches
+    /// it.
+    fn par_for(&mut self, par: bool, mode: i32, n: &str, task: &str, ctx: &str, ctx_bytes: &str) {
         let k = self.globals.iter().filter(|g| g.starts_with("@.parsite.")).count();
         let site = format!("@.parsite.{}", k);
         self.globals.push(format!("{} = private global [4 x i64] zeroinitializer, align 8", site));
+        let mode = if par { mode } else { mode | 4 };
         self.emit(format!("call void @isc_parallel_for_site(i64 {}, ptr {}, ptr {}, i64 {}, ptr {}, i32 {})", n, task, ctx, ctx_bytes, site, mode));
     }
 
@@ -9728,7 +9787,7 @@ impl<'p> Gen<'p> {
                 Ok(())
             })
         })?;
-        self.par_for(0, &parts, &task, &ctx, &ctx_bytes);
+        self.par_for(written_parallel(e), 0, &parts, &task, &ctx, &ctx_bytes);
         self.emit(format!("call void @isc_groups_end(ptr {}, ptr {})", out, state));
         self.br(&ldone);
         self.block(&ldone);
@@ -9803,7 +9862,7 @@ impl<'p> Gen<'p> {
                     Ok(())
                 })?;
                 // each thread its range of the blocks of the chunk (D254)
-                g.par_for(2, &c, &task, &ctx, &ctx_bytes);
+                g.par_for(written_parallel(e), 2, &c, &task, &ctx, &ctx_bytes);
             }
             let len = g.ins(format!("sub i64 {}, {}", hi, lo));
             g.emit(format!("call void @isc_print_bytes(ptr {}, i64 {})", buf, len));
@@ -9980,7 +10039,7 @@ impl<'p> Gen<'p> {
                 Ok(())
             })
         })?;
-        self.par_for(0, &groups, &task, &ctx, &ctx_bytes);
+        self.par_for(written_parallel(filter), 0, &groups, &task, &ctx, &ctx_bytes);
         // 2. the place of each block: the sum of the counts before it
         let run = self.alloca("i64");
         self.emit(format!("store i64 0, ptr {}", run));
@@ -10119,7 +10178,7 @@ impl<'p> Gen<'p> {
                 Ok(())
             })
         })?;
-        self.par_for(0, &groups, &task, &ctx, &ctx_bytes);
+        self.par_for(written_parallel(filter), 0, &groups, &task, &ctx, &ctx_bytes);
         self.br(&ldone);
         self.block(&ldone);
         // 2. the place of each block: the sum of the counts before it
@@ -10221,7 +10280,7 @@ impl<'p> Gen<'p> {
             g.block(&done);
             Ok(())
         })?;
-        self.par_for(2, &ranges, &task, &ctx, &ctx_bytes);
+        self.par_for(written_parallel(m), 2, &ranges, &task, &ctx, &ctx_bytes);
         let cv = self.arr(&out, &total);
         self.bind(c, cv.clone());
         if stmt {
@@ -10640,7 +10699,7 @@ impl<'p> Gen<'p> {
         } else {
             let extra = [v(places.clone(), "ptr"), v(out.clone(), "ptr"), v(k.clone(), "i64")];
             let (task, ctx, ctx_bytes) = self.outline_task(&[f], &extra, &mut |g, xs, j| block(g, j, &xs[0].r, &xs[1].r, &xs[2].r))?;
-            self.par_for(2, &c, &task, &ctx, &ctx_bytes);
+            self.par_for(written_parallel(f), 2, &c, &task, &ctx, &ctx_bytes);
         }
         Ok(out)
     }
@@ -10890,7 +10949,7 @@ impl<'p> Gen<'p> {
                 let rv = g.ex(&ins[0], 1)?;
                 chunk(g, &rv, &extra[0].r, b)
             })?;
-            self.par_for(0, &nb, &task, &ctx, &ctx_bytes);
+            self.par_for(written_parallel(e), 0, &nb, &task, &ctx, &ctx_bytes);
         }
         let fast = self.arr(&out, &rows);
         self.emit(format!("store {{ ptr, i64 }} {}, ptr {}", fast.r, res));
@@ -10954,7 +11013,7 @@ impl<'p> Gen<'p> {
                 Ok(())
             })?;
         } else {
-            let threads = self.ins("call i64 @isc_thread_count()".to_string());
+            let threads = self.threads_of(written_parallel(e));
             let t1 = self.ins(format!("add i64 {}, {}", n, threads));
             let t2 = self.ins(format!("sub i64 {}, 1", t1));
             let t3 = self.ins(format!("sdiv i64 {}, {}", t2, threads));
@@ -10989,7 +11048,7 @@ impl<'p> Gen<'p> {
                     Ok(())
                 })
             })?;
-            self.par_for(0, &chunks, &task, &ctx, &ctx_bytes);
+            self.par_for(written_parallel(e), 0, &chunks, &task, &ctx, &ctx_bytes);
         }
         Ok(self.nested(&block, &n, &m, &m))
     }
@@ -12355,7 +12414,7 @@ impl<'p> Gen<'p> {
                 g.store_elem(&extra[0].r, &extra[1].r, &jj, &t, &r, 1);
                 Ok(())
             })?;
-            self.par_for(0, &c0, &task, &ctx, &ctx_bytes);
+            self.par_for(written_parallel(e), 0, &c0, &task, &ctx, &ctx_bytes);
             let lcopy = self.label();
             let ldone = self.label();
             self.cbr(&few, &lcopy, &ldone);
@@ -12424,7 +12483,7 @@ impl<'p> Gen<'p> {
     fn reduce_heavy(&mut self, e: &Expr, x: &Expr, l: &Lambda, z: &Expr, zv: &V, n: &str, t: &Type, w: u32) -> R<V> {
         self.decls.insert("declare i64 @llvm.smax.i64(i64, i64)".into());
         self.decls.insert("declare i64 @llvm.smin.i64(i64, i64)".into());
-        let t0 = self.ins("call i64 @isc_thread_count()".to_string());
+        let t0 = self.threads_of(written_parallel(e));
         let tc = self.ins(format!("mul i64 {}, {}", t0, HEAVY_CHUNKS));
         let k0 = self.ins(format!("call i64 @llvm.smin.i64(i64 {}, i64 {})", n, tc));
         let k = self.ins(format!("call i64 @llvm.smax.i64(i64 {}, i64 1)", k0));
@@ -12475,7 +12534,7 @@ impl<'p> Gen<'p> {
             g.store_elem(&extra[0].r, &extra[1].r, &jj, &et, &V { r, t: st, uni: true }, 1);
             Ok(())
         })?;
-        self.par_for(1, &c, &task, &ctx, &ctx_bytes);
+        self.par_for(written_parallel(e), 1, &c, &task, &ctx, &ctx_bytes);
         let st = lt(t);
         let acc = self.alloca(&st);
         self.emit(format!("store {} {}, ptr {}", st, zv.r, acc));
@@ -12695,7 +12754,7 @@ impl<'p> Gen<'p> {
             if self.in_task {
                 self.scan_blocked_seq(&src, l, &zv, &out, &n)?;
             } else {
-                let threads = self.ins("call i64 @isc_thread_count()".to_string());
+                let threads = self.threads_of(written_parallel(e));
                 let multi = self.ins(format!("icmp sgt i64 {}, 1", threads));
                 let lpar = self.label();
                 let lseq = self.label();
@@ -12716,7 +12775,7 @@ impl<'p> Gen<'p> {
             // more than one block and more than one thread: with one thread
             // the two passes of the parallel form cost twice the sequential one
             let several = self.ins(format!("icmp sgt i64 {}, {}", n, BLOCK));
-            let threads = self.ins("call i64 @isc_thread_count()".to_string());
+            let threads = self.threads_of(written_parallel(e));
             let multi = self.ins(format!("icmp sgt i64 {}, 1", threads));
             let big = self.ins(format!("and i1 {}, {}", several, multi));
             let lpar = self.label();
@@ -12882,7 +12941,7 @@ impl<'p> Gen<'p> {
             let lthreads = self.label();
             self.cbr(&several, &lthreads, &lseq);
             self.block(&lthreads);
-            let threads = self.ins("call i64 @isc_thread_count()".to_string());
+            let threads = self.threads_of(written_parallel(e));
             let multi = self.ins(format!("icmp sgt i64 {}, 1", threads));
             self.cbr(&multi, &lpar, &lseq);
         }
@@ -13323,7 +13382,7 @@ impl<'p> Gen<'p> {
             }
             Ok(())
         })?;
-        self.par_for(0, &c0, &task, &ctx, &ctx_bytes);
+        self.par_for(written_parallel(e), 0, &c0, &task, &ctx, &ctx_bytes);
         // the counts made: the array they are of
         if let Some((_, _, block, base)) = &req {
             self.decls.insert("declare i64 @llvm.smin.i64(i64, i64)".into());
@@ -13373,7 +13432,7 @@ impl<'p> Gen<'p> {
             Ok(())
         })?;
         // each thread its range of the blocks (D254)
-        self.par_for(2, &c0, &task, &ctx, &ctx_bytes);
+        self.par_for(written_parallel(e), 2, &c0, &task, &ctx, &ctx_bytes);
         self.emit(format!("call void @isc_free(ptr {})", counts));
         Ok(self.arr(&out, &k))
     }
@@ -13438,7 +13497,7 @@ impl<'p> Gen<'p> {
             g.store_elem(&extra[0].r, &extra[1].r, j, &elem_ty, &v(p, alt.clone()), 1);
             Ok(())
         })?;
-        self.par_for(0, &c0, &task, &ctx, &ctx_bytes);
+        self.par_for(written_parallel(e), 0, &c0, &task, &ctx, &ctx_bytes);
         // 2. the value before each block: z, then op(before, reduction)
         let run = self.alloca(&alt);
         self.emit(format!("store {} {}, ptr {}", alt, z.r, run));
@@ -13466,7 +13525,7 @@ impl<'p> Gen<'p> {
             g.scan_range_fast(&src, vec, replay, l, &before, &extra[2].r, &extra[3].r, &start, &end)?;
             Ok(())
         })?;
-        self.par_for(0, &c0, &task, &ctx, &ctx_bytes);
+        self.par_for(written_parallel(e), 0, &c0, &task, &ctx, &ctx_bytes);
         self.emit(format!("call void @isc_free(ptr {})", parts));
         Ok(())
     }
@@ -13639,7 +13698,7 @@ impl<'p> Gen<'p> {
             g.store_elem(&extra[0].r, &extra[1].r, j, &elem_ty, &v(p, alt.clone()), 1);
             Ok(())
         })?;
-        self.par_for(0, &c0, &task, &ctx, &ctx_bytes);
+        self.par_for(written_parallel(e), 0, &c0, &task, &ctx, &ctx_bytes);
         // 2. the carry of each block after the first, in parts[b]
         let run = self.alloca(&alt);
         let p0 = self.load_elem(&parts, &c0, "0", &elem_ty, 1);
@@ -13676,7 +13735,7 @@ impl<'p> Gen<'p> {
             g.block(&ldone);
             Ok(())
         })?;
-        self.par_for(0, &c0, &task, &ctx, &ctx_bytes);
+        self.par_for(written_parallel(e), 0, &c0, &task, &ctx, &ctx_bytes);
         self.emit(format!("call void @isc_free(ptr {})", parts));
         Ok(())
     }
@@ -15051,7 +15110,7 @@ impl<'p> Gen<'p> {
         let at1 = self.ins(format!("getelementptr inbounds i64, ptr {}, i64 1", p));
         self.emit(format!("store i64 {}, ptr {}", y1.r, at1));
         let end = self.ins(format!("add i64 {}, 1", n));
-        self.affine_fill(&p, "1", &y1.r, &end, f)?;
+        self.affine_fill(&p, "1", &y1.r, &end, f, written_parallel(x))?;
         self.emit(format!("store {{ ptr, i64 }} {}, ptr {}", iv.r, out));
         self.br(&ljoin);
         self.block(&lslow);
@@ -15066,7 +15125,7 @@ impl<'p> Gen<'p> {
     /// `y`, in `0 .. m`): in parts of consecutive indices on the pool, one
     /// per thread with at least RECUR_PART values each, or here in a task or
     /// with one part (`affine_range`).
-    fn affine_fill(&mut self, p: &str, from: &str, y: &str, end: &str, f: Affine) -> R<()> {
+    fn affine_fill(&mut self, p: &str, from: &str, y: &str, end: &str, f: Affine, par: bool) -> R<()> {
         const RECUR_PART: i64 = 8192;
         let lo = self.ins(format!("add i64 {}, 1", from));
         if self.in_task {
@@ -15075,7 +15134,7 @@ impl<'p> Gen<'p> {
         self.decls.insert("declare i64 @llvm.smax.i64(i64, i64)".into());
         self.decls.insert("declare i64 @llvm.smin.i64(i64, i64)".into());
         let count = self.ins(format!("sub i64 {}, {}", end, lo));
-        let thr = self.ins("call i64 @isc_thread_count()".into());
+        let thr = self.threads_of(par);
         let most = self.ins(format!("sdiv i64 {}, {}", count, RECUR_PART));
         let most = self.ins(format!("call i64 @llvm.smax.i64(i64 {}, i64 1)", most));
         let parts = self.ins(format!("call i64 @llvm.smin.i64(i64 {}, i64 {})", thr, most));
@@ -15095,7 +15154,7 @@ impl<'p> Gen<'p> {
             let stop = g.ins(format!("add i64 {}, {}", x[3].r, b));
             g.affine_range(&x[0].r, &x[1].r, &x[2].r, &start, &stop, f)
         })?;
-        self.par_for(0, &parts, &task, &ctx, &ctx_bytes);
+        self.par_for(par, 0, &parts, &task, &ctx, &ctx_bytes);
         self.br(&ljoin);
         self.block(&lone);
         self.affine_range(p, from, y, &lo, end, f)?;
@@ -15443,7 +15502,7 @@ impl<'p> Gen<'p> {
                 }
                 Ok(())
             })?;
-            self.par_for(0, &c0, &task, &ctx, &ctx_bytes);
+            self.par_for(written_parallel(e), 0, &c0, &task, &ctx, &ctx_bytes);
         }
         // upper levels of each column, in place in its `parts`
         for i in 0..k {
@@ -15651,7 +15710,7 @@ impl<'p> Gen<'p> {
         let t = l.body.ty.clone();
         if st.vec && lam_ok(l) && t.is_scalar() && !self.in_task {
             // in parallel with more than one thread and two blocks of inputs
-            let threads = self.ins("call i64 @isc_thread_count()".to_string());
+            let threads = self.threads_of(written_parallel(x));
             let multi = self.ins(format!("icmp sgt i64 {}, 1", threads));
             let big = self.ins(format!("icmp sgt i64 {}, {}", st.n, 2 * BLOCK));
             let par = self.ins(format!("and i1 {}, {}", multi, big));
@@ -15818,7 +15877,7 @@ impl<'p> Gen<'p> {
         let (task, ctx, ctx_bytes) = self.outline_task(&[x], &extra, &mut |g, extra, j| (count.borrow_mut())(g, extra, j))?;
         let m0 = self.ins(format!("icmp slt i64 {}, {}", nc, threads));
         let m = self.ins(format!("select i1 {}, i64 {}, i64 {}", m0, nc, threads));
-        self.par_for(0, &m, &task, &ctx, &ctx_bytes);
+        self.par_for(written_parallel(x), 0, &m, &task, &ctx, &ctx_bytes);
         self.for_range_scalar("0", &rounds, 1, &mut |g, r| {
             let c_lo = g.ins(format!("mul i64 {}, {}", r, threads));
             let lim = g.ins(format!("add i64 {}, {}", c_lo, threads));
@@ -15875,7 +15934,7 @@ impl<'p> Gen<'p> {
                 let next = g.ins(format!("add i64 {}, {}", c, extra[7].r));
                 (count.borrow_mut())(g, extra, &next)
             })?;
-            g.par_for(0, &m, &task, &ctx, &ctx_bytes);
+            g.par_for(written_parallel(x), 0, &m, &task, &ctx, &ctx_bytes);
             Ok(())
         })?;
         let kk = self.ins(format!("load i64, ptr {}", run));
@@ -16541,7 +16600,7 @@ impl<'p> Gen<'p> {
         let ip = self.ins(format!("extractvalue {{ ptr, i64 }} {}, 0", iv.r));
         let len = self.ins(format!("extractvalue {{ ptr, i64 }} {}, 1", iv.r));
         // tasks = min(threads, max(1, ceil(n / B)))
-        let thr = self.ins("call i64 @isc_thread_count()".into());
+        let thr = self.threads_of(written_parallel(e));
         let n1 = self.ins(format!("add i64 {}, {}", n, BLOCK - 1));
         let nb = self.ins(format!("sdiv i64 {}, {}", n1, BLOCK));
         let nb1 = self.ins(format!("call i64 @llvm.smax.i64(i64 {}, i64 1)", nb));
@@ -16719,7 +16778,7 @@ impl<'p> Gen<'p> {
             g.block(&lstop);
             Ok(())
         })?;
-        self.par_for(0, &tasks, &task, &ctx, &ctx_bytes);
+        self.par_for(written_parallel(e), 0, &tasks, &task, &ctx, &ctx_bytes);
         // the first failure, in the order of the tasks
         let unsigned = if is_signed(&gi.ty) { 0 } else { 1 };
         self.for_range("0", &tasks, 1, &mut |g, t| {

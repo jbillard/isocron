@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+**The program says which loops are shared among the cores** (DECISIONS
+D762): `parallel e` shares the loops written in `e`; a loop without the
+word runs on the thread that reaches it, and a program that never writes
+it starts no thread. Before, every `map`, `reduce`, `filter`, `scan` and
+`fold` of rule P or R was shared, the runtime choosing by its measures of
+each loop when not to (D357, D691): a program of loops of 12 elements
+started every thread of the machine and woke them at each loop (551 us a
+run and 2.2 ms of processor on 8 threads, 301 us and 0.26 ms on one). The
+result of a program does not change, with or without the word. **A program
+written for 0.9.1 still gives the same output, on one thread: write
+`parallel` before the loops to share.** `parallel` is a reserved word.
+
+- Two functions that call each other in tail position keep no frame: 300
+  million calls where 30 million ended on `stack overflow` (a call in tail
+  position was a wish that LLVM dropped when it inlined one function into
+  the other; it is a `musttail` now where the result is given in
+  registers, D763).
+- A lambda may return a function, as a `function` does: `const add = (a)
+  => (b) => a + b;` then `add(1)` was refused (`a function computed by an
+  expression`), D764.
 The server of HTTP answers a request for less: 2 to 12 % less CPU time
 than 0.9.0 on 2 and 4 cores, as many requests a second or more (DECISIONS
 D754, D755).

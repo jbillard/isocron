@@ -983,7 +983,7 @@ action serveActionLoop(s: net.Server, handler: action (Request) => Response, ps:
 }
 
 // the loop of the server: the requests ready answered, all at once (the
-// handler by `map`, in parallel), else the bytes that come waited for;
+// handler by a `parallel map`), else the bytes that come waited for;
 // `answered` requests so far, until `limit` (0: no end)
 action serveLoop(s: net.Server, handler: (Request) => Response, ps: Pending[n], changed: i64[c], answered: i64, limit: i64): Result<void, IoError> {
     // only the connections that received bytes, or gave requests the turn
@@ -1006,7 +1006,7 @@ action serveLoop(s: net.Server, handler: (Request) => Response, ps: Pending[n], 
         };
     }
     const date = httpDate(time.now());
-    const outs = map(iota(total), (j) => {
+    const outs = parallel map(iota(total), (j) => {
         const i = owner(upto, j, 0, upto.length);
         const r = readies[i];
         const k = j - (upto[i] - counts[i]);

@@ -175,8 +175,8 @@ action main(args: string[k]): i32 {
     const [cam, world, lights] = scene == "final" ? finalScene(seeded(seed), w, h) : cornellBoxSphere(w, h);
     const setup: Setup = { cam: cam, world: world, lights: lights, bg: splat(0.0), w: w, h: h, samples: samples, depth: 50, seed: seed };
     const t0 = clock();
-    const colors = map(iota(w * h), (x) => pixel(setup, x));
-    const lines = map(colors, (c) => {
+    const colors = parallel map(iota(w * h), (x) => pixel(setup, x));
+    const lines = parallel map(colors, (c) => {
         const [r, g, b] = c;
         return `${r} ${g} ${b}\n`;
     });
