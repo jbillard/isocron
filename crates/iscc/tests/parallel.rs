@@ -652,9 +652,9 @@ fn long_tasks(the_loop: &str, body: &str) -> String {
 
 /// D762: a loop written in a `parallel` is shared among the threads, from
 /// its first run: 8 tasks of 60 million steps on 8 threads, every worker
-/// started and no thread ran more than its task (by the processor each
-/// used: `a thread ran more than a task and a half`). The same loop
-/// without the word is run by the calling thread alone, no thread started.
+/// started and each of the 8 threads ran a task (by the processor each
+/// used: `a thread of the 8 ran no task`). The same loop without the word
+/// is run by the calling thread alone, no thread started.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_parallel_loop_is_shared_and_no_other() {
@@ -668,8 +668,15 @@ fn a_parallel_loop_is_shared_and_no_other() {
         let (out, threads) = paused(&bin, 8);
         assert_eq!(out, want, "{}", name);
         assert_eq!(threads.len(), base.len() + 7, "{}: threads after a parallel loop of 8 long tasks ({} with one)", name, base.len());
-        let (most, total) = (*threads.iter().max().unwrap(), threads.iter().sum::<u64>());
-        assert!(most * 5 <= total, "{}: a thread ran more than a task and a half: {:?} ticks", name, threads);
+        // each of the 8 threads ran a task: the 8th processor time, from
+        // the largest, at least a third of the 4th. (Not `no thread used
+        // more than a task and a half`, D768: the caller, its task done,
+        // spins until the others end theirs, D651; where other programs
+        // use the processors it waited 230 ms so, 47 ticks against 22 to
+        // 25 for a task, and the test failed once in a suite.)
+        let mut used = threads.clone();
+        used.sort_unstable_by(|a, b| b.cmp(a));
+        assert!(used.len() >= 8 && used[7] * 3 >= used[3], "{}: a thread of the 8 ran no task: {:?} ticks", name, threads);
     }
 }
 

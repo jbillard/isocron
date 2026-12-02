@@ -19875,3 +19875,30 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
   the instant the port answers, each answered. (Two `serve` of one program
   started on one port at the same moment may still both find it free and
   share it, as they could before: not treated.)
+
+- **D768 — The caller of a shared loop spins while it waits for the other
+  threads: seen by a test that failed once (2026-12-02; the test corrected,
+  the wait open).** The suite of the commit of release failed once in
+  `a_parallel_loop_is_shared_and_no_other` (the pass of glibc; the two
+  others and the suites before passed): 8 tasks of 60 million steps on 8
+  threads, `a thread ran more than a task and a half: [0, 47, 25, 22, 25,
+  24, 25, 24, 24] ticks`. Every thread ran one task (7 workers 22 to 25
+  ticks); the 47 are the caller's, its task and 230 ms of wait: its share
+  done, the caller of a loop only spins until the others end theirs
+  (`help_until_done`, D651; a worker without work sleeps after 1024
+  turns, the caller never), and the machine was used by other programs
+  then (a load of 14 to 19 on 16 processors), which made some tasks end
+  late. On demand, the program of the test with fewer processors than
+  threads (`taskset`): on 16 processors under that load the caller 21 to
+  27 ticks for 237 to 293 ms (the workers 19 to 22); on 7, 20 to 35; on
+  5, 25 to 39, the test's condition failed once in 6 runs. The test said
+  more than it meant: it now asks that each of the 8 threads ran a task
+  (the 8th processor time at least a third of the 4th), which a loop not
+  shared, or shared late, still fails (a thread with no task), and which
+  the wait of the caller does not. Open: the wait itself. A caller whose
+  share ends long before the others (tasks of unequal lengths, processors
+  shared with other programs) uses a processor for nothing until they
+  end, and takes it from them where they are short of one; it should
+  sleep after a bounded spin and be woken by the last share, measured
+  against the loops of 100 us to 1 ms where the spin is what makes their
+  end short (to do, on a machine at rest).
