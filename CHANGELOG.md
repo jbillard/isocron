@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.10.1 — 2026-12-02
+
 - The first request of a server of `http.serve`, sent the instant its
   port answers, is no longer reset 4 to 8 times of 100 (0.10.0; at most 1
   of 300 before): the port was found free by a listener closed before the
