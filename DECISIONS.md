@@ -19856,16 +19856,22 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
   before, so that a client that waits for the port found that moment more
   often. Two changes. The room for the descriptors is asked before
   `listen` (alone: 1 of 500, the 1 or 2 us of before D759). And the port
-  is found free by a socket that never listens: `sysPortFree(address,
-  port)`, a socket bound to the address with `SO_REUSEADDR` and closed at
-  once (the kernel refuses the address while another socket listens on it,
-  and no connection comes to a socket that does not listen); `serve` takes
-  a listener of its own only where it keeps it (one thread, the port 0,
-  Windows). By the system calls: 2 `bind` and 1 `listen` where there were
-  2 and 2. On demand: none of 700 with the threads of the machine, none of
-  700 with `ISC_ALLOC=check`, none of 700 with 2 threads; a second server
-  on the port refused as before, by its threads or one (`cannot serve:
-  already exists`). A test: 100 starts, the request sent the instant the
-  port answers, each answered. (Two `serve` of one program started on one
-  port at the same moment may still both find it free and share it, as
-  they could before: not treated.)
+  is found free by a socket that never listens: `sysPortFree(port)`, a
+  socket bound to the port on every address with `SO_REUSEADDR` and closed
+  at once (the kernel refuses the address while another socket listens on
+  it, and no connection comes to a socket that does not listen); `serve`
+  takes a listener of its own only where it keeps it (one thread, the port
+  0, Windows). The primitive is the compiled program's own calls of the
+  system, written by the compiler (`socket`, `setsockopt`, `bind`,
+  `close`; the code of `EOPNOTSUPP` for Windows and WebAssembly, where
+  `serve` never asks). It was first a function of the runtime in Rust: the
+  test of the frontier refused it in the suite of the commit of release
+  (D622: no function added in Rust), and that suite, 177 of 180 runs, was
+  thrown away with it. By the system calls: 2 `bind` and 1 `listen` where
+  there were 2 and 2. On demand: none of 700 with the threads of the
+  machine, none of 700 with `ISC_ALLOC=check`, none of 700 with 2 threads;
+  a second server on the port refused as before, by its threads or one
+  (`cannot serve: already exists`). A test: 100 starts, the request sent
+  the instant the port answers, each answered. (Two `serve` of one program
+  started on one port at the same moment may still both find it free and
+  share it, as they could before: not treated.)

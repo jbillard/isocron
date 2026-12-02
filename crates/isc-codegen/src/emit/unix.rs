@@ -495,6 +495,47 @@ entry:
   ret i64 %c
 }"#;
 
+/// `sysPortFree(port)` (D767): a socket of TCP (`AF_INET`, `SOCK_CLOEXEC`,
+/// `SO_REUSEADDR`) bound to the port on every address (`sockaddr_in`: the
+/// family, the port its high byte first, the address 0) and closed at
+/// once, never listening: the kernel refuses the address while another
+/// socket listens on it, and no connection comes to a socket that does not
+/// listen. The code of the refusal, 0 when the port is free.
+const PORT_FREE: &str = r#"define internal i64 @isc.unix.portfree(i64 %port) {
+entry:
+  %sa = alloca [16 x i8], align 8
+  %one = alloca i32, align 4
+  %out = icmp ugt i64 %port, 65535
+  br i1 %out, label %inval, label %open
+inval:
+  ret i64 -22
+open:
+  %fd = call i64 @SC(i64 41, i64 2, i64 524289, i64 0, i64 0, i64 0, i64 0)
+  %nofd = icmp slt i64 %fd, 0
+  br i1 %nofd, label %done, label %bind
+bind:
+  store i32 1, ptr %one, align 4
+  %o = call i64 @SC(i64 54, i64 %fd, i64 1, i64 2, ptr %one, i64 4, i64 0)
+  store i64 0, ptr %sa, align 8
+  %rest = getelementptr inbounds i8, ptr %sa, i64 8
+  store i64 0, ptr %rest, align 8
+  store i16 2, ptr %sa, align 8
+  %high = lshr i64 %port, 8
+  %h8 = trunc i64 %high to i8
+  %l8 = trunc i64 %port to i8
+  %ph = getelementptr inbounds i8, ptr %sa, i64 2
+  store i8 %h8, ptr %ph, align 1
+  %pl = getelementptr inbounds i8, ptr %sa, i64 3
+  store i8 %l8, ptr %pl, align 1
+  %b = call i64 @SC(i64 49, i64 %fd, ptr %sa, i64 16, i64 0, i64 0, i64 0)
+  %x = call i64 @SC(i64 3, i64 %fd, i64 0, i64 0, i64 0, i64 0, i64 0)
+  br label %done
+done:
+  %r = phi i64 [ %fd, %open ], [ %b, %bind ]
+  %c = call i64 @isc.unix.code(i64 %r, i1 false)
+  ret i64 %c
+}"#;
+
 /// `sysWriteFd(fd, bytes)` (D650): `write` until all is written, again
 /// after a signal (`EINTR`), the descriptor waited for while it is full
 /// (`EAGAIN`, `poll` for `POLLOUT`). `SIGPIPE` blocked for the thread
@@ -764,6 +805,17 @@ impl Gen<'_> {
                 self.funcs.push(format!("{}\n", ir(d)));
             }
         }
+    }
+
+    /// `sysPortFree(port)` (D767): under Linux the calls of the system of
+    /// `PORT_FREE`; elsewhere the code of `EOPNOTSUPP` (`serve` never asks
+    /// there).
+    pub(super) fn port_free(&mut self, port: &V) -> V {
+        if self.opts.windows || self.opts.isa.is_wasm() {
+            return v("-95", "i64");
+        }
+        self.unix_defs(&[PORT_FREE]);
+        v(self.ins(format!("call i64 @isc.unix.portfree(i64 {})", port.r)), "i64")
     }
 
     /// A primitive of the module `unix` (D632), its arguments evaluated.

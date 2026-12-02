@@ -2742,7 +2742,7 @@ impl<'g> FnCx<'g> {
             }
             SysOp::Platform | SysOp::Threads => (vec![], i64t.clone()),
             SysOp::ListenShared => (vec![Ty::Str, i64t.clone()], Ty::Tuple(vec![Ty::Handle(Handle::Listener), i64t.clone()])),
-            SysOp::PortFree => (vec![Ty::Str, i64t.clone()], i64t.clone()),
+            SysOp::PortFree => (vec![i64t.clone()], i64t.clone()),
             SysOp::Resolve => (vec![Ty::Str], Ty::Tuple(vec![exist(self, Ty::Str), i64t.clone()])),
             // the module `unix` (D632)
             SysOp::UnixConnect => (vec![Ty::Str], Ty::Tuple(vec![Ty::Handle(Handle::Conn), i64t.clone()])),

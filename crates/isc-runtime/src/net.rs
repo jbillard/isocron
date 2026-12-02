@@ -487,42 +487,6 @@ mod imp {
         unsafe { out.write(r) };
     }
 
-    /// `sysPortFree(address, port)` (D767): 0 when a listener may take the
-    /// port of the address, else the code of the refusal. A socket bound to
-    /// it that never listens, closed at once: the kernel refuses the address
-    /// while another socket listens on it (both with `SO_REUSEADDR`), and no
-    /// connection comes to a socket that does not listen. (`http.serve`
-    /// found the port free by a listener of its own, closed before its loops
-    /// took theirs: a connection that came in between was reset.)
-    ///
-    /// # Safety
-    /// As `isc_sys_connect`.
-    #[no_mangle]
-    pub unsafe extern "C" fn isc_sys_portfree(out: *mut i64, p: *const u8, n: i64, port: i64) {
-        // SAFETY: the contract of this function
-        let a = unsafe { bytes_of(p, n) };
-        let code = match sockaddr(a, port, AF_INET6) {
-            None => -22,
-            Some((addr, len, family)) => {
-                let fd = socket(family, SOCK_STREAM);
-                if fd < 0 {
-                    net_code(fd)
-                } else {
-                    set_option(fd, SOL_SOCKET, SO_REUSEADDR, 1);
-                    let r = bind(fd, &addr[..len]);
-                    linux::close(fd as c_int);
-                    if r < 0 {
-                        net_code(r)
-                    } else {
-                        0
-                    }
-                }
-            }
-        };
-        // SAFETY: the contract of this function
-        unsafe { out.write(code) };
-    }
-
     /// The connections a listener keeps before they are accepted (D739: 128
     /// before; wrk opening 1024 at once on the shared listener of 2 or 4
     /// loops saw 0 to 484 of them refused, `ListenOverflows`, each trying
@@ -2129,17 +2093,6 @@ mod imp {
             *out = HandleCode { h: -1, code: -95 };
     
         }
-    }
-
-    /// `sysPortFree`: not under Windows, where `serve` keeps one loop on a
-    /// listener of its own (D767): the code of `EOPNOTSUPP`.
-    ///
-    /// # Safety
-    /// `out` the place of the result, the generated code's.
-    #[no_mangle]
-    pub unsafe extern "C" fn isc_sys_portfree(out: *mut i64, _p: *const u8, _n: i64, _port: i64) {
-        // SAFETY: the contract of this function
-        unsafe { out.write(-95) };
     }
 
     #[no_mangle]

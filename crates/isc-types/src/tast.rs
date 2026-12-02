@@ -475,9 +475,11 @@ pub enum SysOp {
     /// shares its port with the other ones of the program (`SO_REUSEPORT`,
     /// D374: the kernel shares the connections out); Linux only
     ListenShared,
-    /// `sysPortFree(address, port) => code` (D767): 0 when a listener may
-    /// take the port of the address, found by a socket bound to it that
-    /// never listens (no connection can come to it), closed at once
+    /// `sysPortFree(port) => code` (D767): 0 when a listener may take the
+    /// port on every address of the machine, found by a socket bound to it
+    /// that never listens (no connection can come to it), closed at once;
+    /// under Linux the program's own calls of the system (no function of
+    /// the runtime, D622), elsewhere the code of `EOPNOTSUPP`
     PortFree,
     /// `sysResolve(host) => [addresses, code]`: the resolver of Windows
     /// (Linux: the module resolves, code 7)

@@ -19675,6 +19675,11 @@ impl<'p> Gen<'p> {
             ActionOp::Sys(o) if o.is_unix() => self.unix_op(o, &vals),
             // the module `win32` (D636): its calls of `user32` and `gdi32`
             ActionOp::Sys(o) if o.is_win32() => self.win32_op(o, &vals),
+            // (D767) a port found free by a socket that never listens: the
+            // program's own calls of the system under Linux (no function
+            // added to the runtime, D622); elsewhere `serve` keeps one loop
+            // on a listener of its own and never asks
+            ActionOp::Sys(isc_ir::SysOp::PortFree) => self.port_free(&vals[0]),
             // the system of the target, a constant (D635): LLVM drops the
             // branches of the other systems
             ActionOp::Sys(isc_ir::SysOp::Platform) => {

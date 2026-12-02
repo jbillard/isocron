@@ -593,7 +593,7 @@ fn net(o: isc_ir::SysOp, vs: &[crate::Value]) -> crate::Value {
             Ok(Err(e)) | Err(e) => tuple(vec![handle(None), Value::Int(e)]),
         },
         // (D767; the interpreter has one loop and `serve` never asks it)
-        S::PortFree => match address(&text(&vs[0]), int(&vs[1])).map(|a| TcpListener::bind(a).map_err(|e| io_code(&e))) {
+        S::PortFree => match address("0.0.0.0", int(&vs[0])).map(|a| TcpListener::bind(a).map_err(|e| io_code(&e))) {
             Ok(Ok(_)) => Value::Int(0),
             Ok(Err(e)) | Err(e) => Value::Int(e),
         },

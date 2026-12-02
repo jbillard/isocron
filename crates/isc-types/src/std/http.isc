@@ -1064,7 +1064,7 @@ export action serve(port: i64, handler: action (Request) => Response): Result<vo
             Err(e) => Err(e),
         };
     }
-    const code = sysPortFree("0.0.0.0", port);
+    const code = sysPortFree(port);
     if (code != 0) {
         return Err(ioError(code, `0.0.0.0:${port}`));
     }
