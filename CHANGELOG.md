@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.10.0 — 2026-12-02
+
 **The program says which loops are shared among the cores** (DECISIONS
 D762): `parallel e` shares the loops written in `e`; a loop without the
 word runs on the thread that reaches it, and a program that never writes
