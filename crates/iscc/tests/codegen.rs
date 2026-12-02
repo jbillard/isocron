@@ -588,3 +588,20 @@ fn deep_nests_compile() {
     let r = run_bin(&bin, &[]);
     assert_eq!((r.code, r.stdout.trim()), (0, v.to_string().as_str()), "{}", r.stderr);
 }
+
+/// D761: a program of the author (`brain.isc`: `map` of `map`, a `fold` of
+/// records of arrays) that `iscc build` could not build: after the late
+/// inlining of the functions of the runtime (D600), `instcombine` did not
+/// reach a fixpoint in one iteration, and named in a list of passes it
+/// checks that it does and ends the process (`LLVM ERROR: Instruction
+/// Combining on isc_task_9 did not reach a fixpoint after 1 iterations`).
+/// The check, an aid of the tests of LLVM, is off now; compiled, the
+/// program prints what the interpreter prints.
+#[test]
+fn late_inlining_without_a_fixpoint_of_instcombine() {
+    let src = include_str!("data/brain.isc");
+    let want = interp_ok(src, &[]);
+    let bin = compile(src, "c_brain");
+    let o = std::process::Command::new(&bin).output().unwrap();
+    assert_eq!((o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned()), (Some(0), want));
+}

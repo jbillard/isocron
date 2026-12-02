@@ -19625,3 +19625,29 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
   the next, the new server's does not: the +10.9 % of the series above is
   the noise of 0.9.0's rounds, not a slower server (the choice recorded
   here).
+
+- **D761 — `iscc build` ended by LLVM on a program of the author
+  (2026-12-02).** `brain.isc` (a network of 12 neurons: `map` of `map`, a
+  `fold` of records of arrays), built by `iscc build`, with `--debug` too,
+  0.9.1 too: `LLVM ERROR: Instruction Combining on isc_task_9 did not
+  reach a fixpoint after 1 iterations`, and no program; `iscc run` ran it.
+  The pass `instcombine` named in a list of passes (those after the late
+  inlining of the functions of the runtime, D600: `always-
+  inline,function(sroa,early-cse,instcombine,simplifycfg,adce),globaldce`)
+  checks that one iteration reaches a fixpoint and ends the process when
+  it does not: an aid of the tests of LLVM (`default<O3>` runs it without
+  the check). Now `instcombine<no-verify-fixpoint>`. A test
+  (`late_inlining_without_a_fixpoint_of_instcombine`: the program compiled
+  prints what the interpreter prints; without the option the process of
+  the tests ends on LLVM's error). Measured for the author, who found the
+  program slow (fixed frequency, 8 processors, 1000 runs, 5 rounds, the
+  start of the process in): 551 us a run and 2140 us of CPU with its 8
+  threads, 307 and 265 with one (`ISC_THREADS=1`), an empty program 163
+  and 119; the same program in Rust (rustc 1.99.1, `-C opt-level=3`,
+  static; the same output) 420 and 375, empty 317 and 270 (linked
+  dynamically 563 and 452). The work alone, the empty program taken off:
+  150 us for Isocron on one thread against 103 for Rust; on 8 threads 388
+  us and 2.0 ms of CPU (tasks started for arrays of 12 elements). The
+  interpreter: 28 ms; the build: 3.1 s (1.1 s with its cache). Open: the
+  work 1.4 times Rust's on one thread, and the threads woken for so
+  little.

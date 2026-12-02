@@ -47,6 +47,10 @@ D754, D755).
   of 99 % 2 to 3.5 ms in such a round (0.9.0 the same); in 12 rounds on 4
   cores at 256 connections, 411 to 508 us against 561 to 3130 for 0.9.0
   (D760).
+- `iscc build` no longer ends on `LLVM ERROR: Instruction Combining ... did
+  not reach a fixpoint` for some programs (a `map` of `map` in a `fold`):
+  a check of LLVM's own tests ran in the passes after the late inlining
+  (D761).
 
 ## 0.9.1 — 2026-11-23
 

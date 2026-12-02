@@ -1,0 +1,80 @@
+// brain.isc : un cerveau réduit à l'essentiel.
+//
+// Des neurones qui intègrent leurs entrées et déchargent en tout ou rien,
+// des synapses pondérées, et la règle de Hebb : les neurones qui déchargent
+// ensemble se connectent. Un souvenir n'est rien d'autre qu'un motif de
+// connexions, et une partie du motif suffit à le réveiller en entier.
+
+const GROUP = 6;         // neurones par souvenir
+const THRESHOLD = 1.0;   // seuil du potentiel d'action
+const LEAK = 0.6;        // part du potentiel gardée d'un pas à l'autre
+const GAIN = 0.2;        // courant qu'apporte une synapse de poids 1
+const DRIVE = 1.0;       // courant d'un stimulus (ce qu'envoient les sens)
+const RATE = 0.2;        // vitesse d'apprentissage des synapses
+
+// L'état du cerveau : le potentiel de chaque neurone, ses décharges du
+// dernier pas (1 ou 0) et les synapses : weights[i][j] va de j vers i.
+type Brain = { potential: f64[n], spikes: f64[n], weights: f64[n][n] };
+
+// Un pas de temps, de l'ordre de la milliseconde.
+function step(b: Brain, stimulus: f64[n], rate: f64): Brain {
+    // 1. Intégration : le potentiel qui reste (la fuite), les synapses des
+    //    neurones qui viennent de décharger, le stimulus.
+    const potential = b.potential * LEAK + GAIN * map(b.weights, (row) => dot(row, b.spikes)) + stimulus;
+    // 2. Le potentiel d'action : tout ou rien, au-delà du seuil.
+    const spikes = map(potential, (v) => v >= THRESHOLD ? 1.0 : 0.0);
+    // 3. Hebb : quand j décharge, la synapse de j vers i se renforce si i
+    //    décharge aussi et s'affaiblit sinon. Pas de synapse sur soi-même.
+    const weights = map(iota(n), (i) => map(iota(n), (j) =>
+        i == j ? 0.0 : b.weights[i][j] + rate * spikes[j] * (spikes[i] - b.weights[i][j])));
+    // 4. Un neurone qui vient de décharger repart de zéro.
+    return { potential: potential * (1.0 - spikes), spikes, weights };
+}
+
+// Une expérience : `steps` pas sous un stimulus constant, à partir du repos
+// (l'activité s'est éteinte, les connexions sont restées). Rend le cerveau
+// d'après et le tracé des décharges, une ligne par pas.
+function run(b: Brain, stimulus: f64[n], rate: f64, steps: i64): { brain: Brain, raster: string } {
+    const quiet = { ...b, potential: fill(n, 0.0), spikes: fill(n, 0.0) };
+    return fold(iota(steps), { brain: quiet, raster: "" }, (acc, t) => {
+        const next = step(acc.brain, stimulus, rate);
+        return { brain: next, raster: acc.raster + picture(next.spikes, "|") + "\n" };
+    });
+}
+
+// Un cerveau de `n` neurones qui n'a encore rien vécu.
+function newborn(n: size): Brain {
+    return { potential: fill(n, 0.0), spikes: fill(n, 0.0), weights: map(iota(n), (i) => fill(n, 0.0)) };
+}
+
+// Le courant DRIVE sur les neurones `first` à `first + count - 1`.
+function stimulus(n: size, first: i64, count: i64): f64[n] {
+    return map(iota(n), (i) => i >= first && i < first + count ? DRIVE : 0.0);
+}
+
+// Une ligne de texte : `mark` là où la valeur dépasse 0.5, `.` ailleurs.
+function picture(x: f64[n], mark: string): string {
+    return join(map(iota(n), (i) => (i == GROUP ? " " : "") + (x[i] > 0.5 ? mark : ".")), "");
+}
+
+action main(args: string[k]): i32 {
+    const n = 2 * GROUP; // le souvenir A sur les neurones 0 à 5, B sur 6 à 11
+    const baby = newborn(n);
+    const halfA = stimulus(n, 0, 3);
+    const halfB = stimulus(n, GROUP, 3);
+
+    print("Avant tout apprentissage, la moitié de A est stimulée :");
+    print(run(baby, halfA, 0.0, 6).raster);
+
+    const learnedA = run(baby, stimulus(n, 0, GROUP), RATE, 20).brain;
+    const adult = run(learnedA, stimulus(n, GROUP, GROUP), RATE, 20).brain;
+    print("A, puis B, ont été vécus ; les synapses (# : poids > 0.5) :");
+    print(join(map(adult.weights, (row) => picture(row, "#")), "\n") + "\n");
+
+    // Pendant le rappel, on observe sans apprendre (rate = 0).
+    print("Rappel : la moitié de A est stimulée :");
+    print(run(adult, halfA, 0.0, 6).raster);
+    print("Rappel : la moitié de B est stimulée :");
+    print(run(adult, halfB, 0.0, 6).raster);
+    return 0;
+}

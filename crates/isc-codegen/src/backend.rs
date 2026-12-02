@@ -385,7 +385,10 @@ fn compile_llvm(ir: &str, obj: &Path, asm: Option<&Path>, isa: crate::emit::Isa,
         }
         if late {
             let opts = LLVMCreatePassBuilderOptions();
-            let passes = cstr("always-inline,function(sroa,early-cse,instcombine,simplifycfg,adce),globaldce");
+            // (`instcombine` named in a list of passes checks that one iteration
+            // reaches a fixpoint, an aid of the tests of LLVM, and ends the
+            // process when it does not: off here, as in `default<O3>`, D761)
+            let passes = cstr("always-inline,function(sroa,early-cse,instcombine<no-verify-fixpoint>,simplifycfg,adce),globaldce");
             let err = LLVMRunPasses(m, passes.as_ptr(), tm, opts);
             LLVMDisposePassBuilderOptions(opts);
             if !err.is_null() {
