@@ -19583,3 +19583,45 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
   % -0.1 %; 256 connections on 4 cores: requests -0.4 %, the latency of 50
   % +0.0 %, of 99 % +0.2 %. The tests of isocron-ui on the compiler of the
   commit: its four series green.
+  The measures of the goal with the compiler of this commit (`d762`, the
+  last change of the runtime), 8 rounds alternated with 0.9.0: a pure
+  function, requests a second (the mean of the first 6) +1.0 to +17.1 %,
+  the latency of 50 % -28.0 to +4.5 %, of 99 % -40.2 to +0.0 %, the CPU
+  time of a request -12.4 to -4.6 %; given an action, requests a second
+  (the mean of the first 6) +0.3 to +14.6 %, the latency of 50 % -35.7 to
+  +4.5 %, of 99 % -30.9 to +10.9 %, the CPU time of a request -12.3 to
+  -5.6 %: every case within the goal. But one, with 4 threads on 2 cores
+  at 16 connections given an action: the latency of 99 % +10.9 %, 7.55
+  against 6.80 ms. 0.9.0's rounds there go from 3.90 to 10.32 ms (it
+  splits its connections between its loops by the hash of `SO_REUSEPORT`,
+  D739: its split not read here), the new server's from 7.22 to 7.73; the
+  medians of 8 rounds of 0.9.0 in the three series of 2026-12-01 and 02:
+  7.91, 7.23 and 6.81 ms, the new server's 7.51, 7.43 and 7.55 (-5.1, +2.8
+  and +10.9 %); over their 24 rounds 7.46 against 7.61 ms. The letter of
+  the point 3 not met in this series: reported to the author before any
+  push. Against nginx at 16 connections on 2 cores, 6 rounds alternated:
+  the latency of 99 % 62.5 us (60 to 67) against 71.5 (68 to 79), given an
+  action 60. Memory (`measure.sh`): from 16 to 1024 connections 93 bytes a
+  connection on 2 cores (an action 98), 313 on 4 (276), 252 and 305 with 4
+  threads on 2 cores (2 rounds). results/http_servers.md measured again
+  with it. `bench/regress.py` against b035583 with it, two passes (the
+  second of the primitives, 21 runs): the programs and their peaks without
+  regression; flagged at both, at fixed places: `http textResponse` +7.7 %
+  and +7.6 %, `strings trim` +5.8 % and +6.1 %, `time format` +4.0 % and
+  +4.0 %; in one only: `sha256 hex.32` +3.5 %, `sys ioError.message` +4.3
+  %, `sys join` +5.1 %. The three flagged at both are forms swept above,
+  and the programs of their sweeps built by this compiler are those of
+  `d761` byte for byte (10 of 10 for each, `includes.3` and `startsWith.8`
+  too): the sweeps stand. Of the programs of the regressions against those
+  of `d761`: same 26, other 5 (primitives_http, primitives_http_serve,
+  primitives_https_serve, primitives_https_serve_tls, primitives_net).
+  That case measured again alone, 32 rounds alternated: the medians of 8
+  rounds of 0.9.0 7.88, 7.87, 7.75, 7.88 ms, the new server's 7.62, 7.59,
+  7.56, 7.47 (0 of the 4 blocks more than 5 % above); 0.9.0's rounds from
+  5.21 to 10.74 ms, the new server's from 6.84 to 7.73; over the 32 rounds
+  7.58 against 7.78 ms (-2.6 %), 413 against 377 thousand requests a
+  second, the latency of 50 % 18.0 against 27.0 us. The median of 8 rounds
+  of 0.9.0 there moves more than the 5 % of the point 3 from one series to
+  the next, the new server's does not: the +10.9 % of the series above is
+  the noise of 0.9.0's rounds, not a slower server (the choice recorded
+  here).
