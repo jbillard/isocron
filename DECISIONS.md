@@ -20191,3 +20191,297 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
   a line and that miss the first TLB. Not found further (to try: the order
   in which the blocks freed by the forms before come back). Point 6 is not
   held for these three; the 8 points of the goal are not all true.
+
+- **D772 — The points 1 to 5 of the goal of D743 measured with the
+  compiler of D771; `http.text` of 1 KiB: 11 instructions of `utf8_check`
+  since D754, removed; the places of the code swept by the linker
+  (`ISC_LINK_ARGS`, `bench/regress.py --places`); what D771 called a state
+  of the whole program was the place of the code in the cache of decoded
+  micro-operations; a server of one loop no longer asks the system for its
+  processors at each of its first 64 waits (2026-12-03).**
+  The server (points 1 to 5), compiler of D771 against 0.9.0 and nginx
+  (`target/points771.txt`; Docker, `measure.sh`, no huge pages, the client
+  of D757):
+  - memory: the highest Pss from 16 to 1024 connections grows by 93 bytes
+    a connection on 2 cores (976 to 1068 KiB), 313 and 313 with 4 threads
+    on 2 cores (two runs), 313 on 4 cores (1088 to 1396 KiB);
+  - requests a second (mean of 6 rounds alternated), a pure function: +4.6,
+    +5.3, +9.5 and +11.5 % on 2 cores with 1, 16, 256 and 1024 connections,
+    -0.9, +9.3, +10.8 and +12.0 % with 4 threads on 2 cores, -1.4, +24.7,
+    +14.7 and +13.7 % on 4 cores; given an action +6.3, +7.2, +12.7, +11.9;
+    +1.9, +10.7, +9.1, +14.7; -0.7, +11.9, +18.1, +9.4 %. The one case
+    below -1 % (4 cores, 1 connection): one of its 6 rounds ran while the
+    rest of the machine kept 3.4 of the 4 siblings of the server's cores
+    busy (3372 ticks in 10 s, 194 to 1345 at the others): 59941 requests a
+    second, 70500 to 77527 at the others (the same round of the series
+    given an action: 59995, 3431 ticks). Measured again, 8 rounds
+    alternated, the siblings at rest (154 to 775 ticks,
+    `target/re771.txt`): 74991 against 74989 (-0.16 % over the first 6),
+    given an action +1.9 %; 4 threads on 2 cores +2.2 and +1.7 %;
+  - latency (median of 8 rounds): of 50 % +2.3 % at the most (an action,
+    4 threads on 2 cores, 1024 connections: 1310 against 1280 us), -31.6 %
+    at the least; of 99 % never above 0.9.0 (0.0 to -47.4 %: 4 cores 426
+    against 665 us at 256 connections, 1.84 against 2.19 ms at 1024; 4
+    threads on 2 cores 7.36, 8.27 and 9.35 ms against 7.55, 8.30 and 9.97);
+  - against nginx at 16 connections on 2 cores, 6 rounds alternated: the
+    latency of 99 % 66 us (65 to 69), given an action 66 (65 to 69), nginx
+    80 (69 to 84);
+  - the cores: the time on a CPU of the threads of the server a request
+    (`schedstat`, the 8 rounds paired) lower in the 24 cases, -2.2 % (4
+    cores, 1 connection, an action; standard error 4.7, the round above in
+    it) to -13.3 %; at one connection, the same requests a second, 0.531
+    to 0.554 cores against 0.556 to 0.586. Four cases use more cores than
+    0.9.0 by more than 0.02, all with more requests: 4 cores at 16
+    connections 3.96 against 3.46 (+24.7 % requests; the time a request
+    -7.8 %, standard error 1.0), given an action 3.97 against 3.79 (+11.9
+    %; -7.5 %, 1.3) and at 256 connections 4.05 against 4.03 (+18.1 %;
+    -13.3 %, 1.9), 2 cores at 16 given an action 2.02 against 2.00 (+7.2
+    %; -4.3 %, 2.1).
+  results/http_servers.md measured again with it.
+  The three forms D771 left slower than b035583 at its 32 places, followed
+  through the compilers kept in `target/turn` (16 places of D771's sweep,
+  3 rounds; `target/sweep781-*.txt`, `target/bis-782.txt`):
+  - `http text.1k`: within 0.3 % of b035583 with the compilers of D736,
+    D737, D738, D744 and the one kept as `d754`, +3.29 % (0.20, 16 of 16)
+    with D755's and every one after. In a program of its own: 36.5 ns, 37.5
+    from D755 on; 1143.18 million instructions for 400 rounds, 1161.21
+    from D755 on (D755, D761, D771). Counted one instruction at a time
+    under gdb, by function, for one call: 697 and 708; the task 219,
+    `memcpy` 142, `isc_str_from_bytes` 60, `isc_free` 31 for both,
+    `utf8_check` 244 and 255, on the same bytes at the same addresses. The
+    compiler kept as `d754` was built before the end of D754: its
+    `utf8_check` is the one before `ascii`, the rest of a text by words of
+    8 bytes that D754 wrote for the heads of the requests of a server.
+    Inlined in `utf8_check`, `ascii` made it save and restore two more
+    registers at each call and test a rest that a text of whole blocks of
+    64 bytes does not have. Tried: `ascii` not inlined and not called for
+    an empty rest: 249 instructions (the bytes kept in two saved registers
+    across its call). Kept: the end of `utf8_check` in a function it calls
+    last (`utf8_rest`: the rest by `ascii`, else `from_utf8`), nothing
+    called for a text of whole blocks all ASCII: 237 instructions, 690 a
+    call; the tests of the core of the runtime (every length below 64 and
+    every place of a byte of 0x80; `from_utf8` on 0 to 1000 bytes with
+    faults and cut characters at every place) pass.
+  - `json stringify`: -1.0 % with the compilers of D761 to D763, -0.58 %
+    (0.27, 5 of 16) with D765's, +0.79 % (0.23, 13 of 16) with 0.10.1's,
+    +2.29 % (0.20, 16 of 16) with D769's, +2.39 % with D771's. The last
+    three before D771 build the same code for the program and run the
+    same instructions (3304485071, 3304485168 and 3304485293 for the whole
+    program of `json`); D769 made the functions of the pool 448 bytes
+    longer and moved those of the runtime after them by 384 and 448
+    bytes. Counters, D765 to 0.10.1 to D769 (`target/perf783.txt`): cycles
+    776.4, 780.8 and 785.8 million; micro-operations from the decoders
+    (`idq.mite_uops`) 107.9, 108.2 and 130.1 million (+20.5 %), 27.8
+    million fewer from the cache of decoded micro-operations; instructions
+    that missed it (`frontend_retired.dsb_miss`) 2.80, 2.97 and 3.65
+    million. Its samples by function, 0.10.1 and D769 (4000 rounds, one
+    sample each 12007, programs built with their symbols, the same code):
+    4798 and 5657; `memcpy` 47 and 321, the function of `json` that calls
+    it (`isc_fn_12`, 3549 bytes) 222 and 535, `isc_fn_11_tk0` 1522 and
+    1658, `isc_task_46` 8 and 80. The functions that `stringify` runs
+    through are of 13 to 40 KiB each (`isc_bench_3` 40908 bytes,
+    `isc_fn_11` and its task 21486 each, `isc_fn_33` 18863, `isc_fn_35_tk1`
+    17056, `isc_fn_34` 13756): more than that cache holds (its sets by the
+    address modulo 4096, 64 bytes each); which functions share a set
+    changes with every place of each, `memcpy` (994 bytes) at the sets 52
+    to 3 with 0.10.1 and 59 to 10 with D769. The whole program of `http`,
+    the compiler kept as `d754` against D755's: 72.4 to 97.1 million
+    micro-operations from the decoders.
+  - `strings indexOf.1`: +3.2 % (1.5) with D744's, +2.7 % (1.4) with the
+    one kept as `d754`, +0.4 % (0.3) with D761's, +3.2 % (1.5) with D771's:
+    by the place, below.
+  What D771 wrote of these three (« a state that the whole program makes
+  before them ») was wrong: `text.1k` ran 11 instructions more, and the two
+  others move with places of the code that its sweep did not move. The
+  sweeps of D770 and D771 moved the lambdas of the program by steps of 16
+  bytes (a lambda first in `main`) and its blocks; not the runtime against
+  the program, nor the functions against each other.
+  The runtime moved against the program (`target/prim770/mkprim7.py`: the
+  lambda last in `main`; `memcpy` at 16 places of the page, about 1.2 KiB
+  apart; 5 rounds; `target/sweep785-*.txt`): `stringify` 148.5 to 153.9 ns
+  with b035583 and 149.9 to 155.0 with D771 (3.5 % by the place alone);
+  D771 +1.32 % (0.39, 12 of 16), D761 -0.91 % (0.21); `text.1k` +2.68 %
+  (0.14, 16 of 16: its instructions); `indexOf.1` -6.10 % (0.05, 0 of 16)
+  where the sweep of D771 gave +2.6 %.
+  A place of the code by the linker. `iscc build` gives the words of
+  `ISC_LINK_ARGS` to the linker of a static program of Linux; with
+  `--shuffle-sections=.text*=N` the functions of the program, of the
+  prelude and of the runtime are in the order of the shuffle N (the
+  lambdas, the tasks and `main` stay one block). `bench/regress.py
+  --places N [--groups a,b]`: the primitives built by both compilers at
+  the shuffles 1 to N, `--prim-runs` runs alternated at each, for each form
+  the mean over the places of its medians, the differences by place and
+  their standard error; a form slower by more than twice that error is a
+  regression. The compiler of b035583 does not read `ISC_LINK_ARGS`: its
+  sources built with those three lines (`target/turn/iscc_b035583s`; the
+  functions of its runtime in another order than the build before, the
+  path of the build in the hash of their names; `text.1k` the same 697
+  instructions).
+  b035583 against this decision, 16 shuffles, 5 runs, the six groups of
+  the forms flagged (`target/regress-772-places.txt`): `text.1k` -0.47 %
+  (0.11, 3 of 16 slower); `stringify` +0.87 % (0.22, 14 of 16);
+  `textResponse` +7.65 % (0.05), `indexOf.1` +7.18 % (0.16), `trim` +5.15 %
+  (0.43), `ioError.message` +2.59 %, `quote.plain` +2.13 %, `match.area`
+  +1.63 %, each at 16 of 16 and within 0.5 % from one shuffle to the next
+  (`textResponse` 8.443 to 8.483 ns against 9.091 to 9.133): the shuffle
+  does not move the code inside the block of the lambdas and the tasks,
+  where their loops are.
+  Both at once (`target/prim770/build8.sh`, `primsweep8.py`: at each
+  place a lambda of 0 to 7 steps first in `main`, another shuffle, another
+  count of texts before the data; 24 places, 5 rounds;
+  `target/sweep787-*.txt`), b035583 against this decision: `text.1k` +0.10
+  % (0.13), `textResponse` +0.14 % (0.32), `match.area` +1.20 % (1.38),
+  `trim` +0.92 % (1.26), `includes.3` -0.32 % (0.56), `sort.i64` -0.24 %
+  (0.62), `ioError.message` +0.15 % (0.44), `quote.plain` +0.55 % (0.36):
+  none slower by twice its standard error. Slower by more: `indexOf.1`
+  +2.74 % (1.15, 16 of 24), `stringify` +0.55 % (0.26, 14 of 24),
+  `exchange.small` +0.93 % (0.21, 20 of 24), `get.small` +0.43 % (0.18),
+  `request.post` +0.36 % (0.15). Faster: `parse` -8.5 %, `decode` -14.1 %,
+  `serve.pipelined` -9.1 %, `replaceAll.1` -12.4 %, `envAll` -3.3 %, `sys
+  join` -2.6 %.
+  - `indexOf.1`. Its loop is in the task of its `map` (`isc_task_11`, 735
+    bytes, the same loops at the same places in it for both compilers).
+    At the 8 places of the lambda first in `main`, whatever the shuffle
+    and the texts (3 runs at each of the 24 places, the least): 3.32 to
+    3.38 ns when the task starts at 16 modulo 32, 3.56 to 3.63 at 0
+    modulo 32 (the tasks are aligned on 16 bytes); b035583 has 5 of the 8
+    places at 16, this compiler 3 (one of them slow, 3.58 to 3.62: the
+    loop there across the end of a page of 4 KiB). The same code, the
+    same two times; a sweep gives the one or the other its share of each.
+    Not a difference of the compilers.
+  - `stringify`, measured before `parse` and `decode` in its program (the
+    tree made in a heap not yet used; 16 shuffles,
+    `target/prim770/sw9/shufrun.py`): 140.4 against 141.8 ns, +1.01 %
+    (0.29, 14 of 16): not the blocks that those measures leave. In a
+    program of its own, 8 shuffles under the counters (3000 rounds): 5642.3
+    against 5623.1 million instructions (-0.34 %), 1361.5 against 1355.6
+    million cycles (-0.43 %; 1349.7 to 1383.3 and 1334.7 to 1373.2 by the
+    shuffle), 352.2 against 421.2 million micro-operations from the
+    decoders (+19.6 %; 221 to 477 and 318 to 525), 2.59 against 5.34
+    million instructions that missed the cache of decoded micro-operations.
+    Its function is 10 % longer than with b035583 (2577 to 2843
+    instructions of IR): the two counts of `quote` (the bytes to escape of
+    a key, of a text) are made where they are, by vectors of 64 bytes with
+    their masked ends, where b035583 called a task for each (D754, D762).
+    By the compiler, over the 16 places of the runtime (5 rounds,
+    `target/sweep789-json.txt`), against b035583: D761 -0.88 % (0.24),
+    D762 -0.95 % (0.25), D763 -0.92 % (0.24), D765 +0.06 % (0.30), 0.10.1
+    -0.63 % (0.38), D769 -0.09 % (0.48), this decision +1.18 % (0.40, 11
+    of 16). D765 (the limit of the sizes held for `main` and for the
+    functions called) is the one step where the code of the program
+    changes: 108 functions and 381676 bytes to 88 and 361875, 3309.18 to
+    3304.48 million instructions for the whole program at 200 rounds; the
+    same functions and 3304.51 million from D765 to this decision. From
+    D765 on the differences are the places of the functions of the
+    runtime, which each compiler lays out once: that sweep moves the
+    runtime as a whole, not its functions against each other (the
+    shuffles do: +0.87 %, above). In a program of `stringify` alone at its
+    place, 2000 rounds: D763 3763.5 million instructions, 893.4 million
+    cycles, 117.9 million micro-operations from the decoders; D765, D769
+    and this decision 3751.3 million instructions, 911.7, 912.9 and 916.5
+    million cycles, 241.4, 239.9 and 247.5 million micro-operations from
+    the decoders (in the program of `json` at its place 141.7 million with
+    D763, 115.7, 145.6 and 146.9 after: by the place again).
+    Fewer instructions than b035583, more of them decoded again: in its
+    own program the cycles are not more; in the program of `json`, +0.5
+    to +1.2 % over the places (four sweeps). Not removed: of its two
+    steps in the sweep of the runtime, one is the code of the program
+    (D765: +1.0 %, with fewer instructions), the other the layout of the
+    runtime alone (D769 to this decision: +1.3 %, the same program, the
+    same instructions); nothing tried moves the mean of the places (D188,
+    D213: every function and loop aligned moved the gains and the losses
+    around). What would: fewer bytes of code on the way of `stringify`
+    (functions of 13 to 40 KiB).
+  - `exchange.small`, `get.small`, `request.post` (200 exchanges of 7 to
+    43 us with a server, 1.3 to 9 ms a measure): under 1 %, never flagged
+    by `bench/regress.py` at its place; not followed.
+  The gates of the compiler with `utf8_rest` (`target/post788.txt`,
+  `target/post789.txt`):
+  - the test `link_args_of_the_environment_reach_the_linker`
+    (`crates/iscc/tests/cli.rs`): a program built without the variable
+    and with two shuffles prints the same, its three files differ, a word
+    the linker does not know fails the build;
+  - D771 to it: no primitive slower (`http text.1k` 54.49 to 52.30 ns,
+    -4.0 %); the programs on their threads within 1 %, but regexredux
+    +2.3 % (86.3 to 88.3 ms, its runs 81.5 to 256.9 and 82.2 to 93.6):
+    21 runs again, 83.9 against 83.5 (-0.4 %);
+  - the server, D771 against it, 8 rounds alternated, a pure function
+    (`target/clean789.txt`): the requests a second, mean of the first 6
+    and of the 8 (standard error of the 8), -0.4 and -1.9 % (1.3) on 2
+    cores at 16 connections, -2.0 and +1.6 % (2.9) on 4 cores at 256, +0.2
+    and -0.5 % (0.9) at 1; the latencies of 50 and 99 % 35 and 63 us
+    against 35 and 64, 248 and 428.5 against 249 and 430.5, 12 and 17
+    against 12 and 17; the time on a CPU a request +2.1 % (1.4), -1.3 %
+    (2.8), +0.5 % (1.3): 7 instructions of the head of a request, within
+    what the rounds of the server tell apart;
+  - `bench/regress.py` against b035583 at its place
+    (`target/regress-l772.txt`): the programs -5.0 to +0.6 %, their peaks
+    -10.7 to +0.1 %; six forms flagged: `http textResponse` +7.8 %, `json
+    stringify` +4.7 %, `strings indexOf.1` +7.5 % and `strings trim` +4.6
+    % (those of the sweeps above), and two for the first time, `net
+    server.roundtrip.64` +3.1 % and `unix writeSharedU32.1m` +3.3 %.
+  The two measured again, at their place (11 runs: neither by 3 %; `unix
+  mapShared` +6.6 %, 1648 to 1758 ns) and at 8 shuffles
+  (`target/regress-789-netunix-places.txt`):
+  - `net server.roundtrip.64` (200 exchanges of 64 bytes through a server
+    of one loop, the client in the same thread, 6.8 us each): +2.87 %
+    (0.18, 8 of 8 shuffles), 6836 to 7032 ns. `strace`: the same calls of
+    the system an exchange, and `sched_getaffinity` before each of the
+    first 63 waits of the server: `spin_allowed` (D743, D760) counted the
+    processors of the program at each of the first 64 waits of a loop,
+    while the loops of its listener join it. A server of one loop no
+    longer asks: one loop is never more than the processors (the loops of
+    a listener of several ask as before; what the count answers is the
+    same in every case). 8 shuffles again (`target/post790.txt`): +1.95 %
+    (0.31, 8 of 8), 6810 to 6943 ns; the groups with a server, the
+    compiler before against this one: none moved by 3 %. What is left is
+    not of an exchange. The form in a program of its own, on a processor
+    not kept for the measures: 20000 exchanges, 4655 against 4675 ns
+    (+0.4 %; 1744 against 1806 instructions of the program an exchange,
+    41.5 against 41.7 thousand of the kernel); 100 exchanges, 5169
+    against 5486 ns (32 us in all). For 0 and for 129 exchanges alike,
+    70 to 82 thousand instructions of the kernel more and one or two more
+    switches of thread; with 64 descriptors allowed (`RLIMIT_NOFILE`: no
+    table to grow, no thread started), none (+14 and -14 thousand, no
+    switch). It is the thread of D759, which grows the table of
+    descriptors at the first listener of a process (started, the
+    kernel's wait, its two descriptors closed, ended, joined): once in a
+    process that listens, on the one processor the bench gives the
+    program, in the 1.4 ms of that measure. The price of D759 (the first
+    response of 256 connections opened at once after 1 ms, 25 to 45
+    before), not removed. To try: the table grown by the first thread of
+    the process before it starts another, in a program that can listen
+    (no wait of the kernel then, no thread). (The same group at 800
+    rounds on that processor: 4 runs of 7 with 0.4 to 0.7 ms more in the
+    form, 4768 to 5635 ns against 4644 to 4745; none at 3200 rounds, 4795
+    against 4824: not followed.)
+  - `unix writeSharedU32.1m`: +0.25 % (0.27) over 8 shuffles, +1.25 %
+    (0.69) over 8 again: not slower by twice its standard error (its runs
+    46830 to 49518 ns with both). `unix mapShared`: +2.61 % (1.13), then
+    -1.30 % (1.83) over the 8; -6.6 % between two compilers that build
+    the same binary (1778 to 1661 ns): its runs 1630 to 1813 ns whatever
+    the compiler.
+  - under 1 %, at 7 or 8 shuffles of 8 both times, never flagged at their
+    place, not followed: `net server.open.close` +0.67 and +0.92 %,
+    `listen.close` +0.62 and +0.68 %, `setTimeout` +0.58 % (433.5 to
+    436.0 ns), `unix listen.close` +1.00 and +0.78 %, `writeShared.64k`
+    +0.57 and +0.93 % (1670 to 1685 ns).
+  `bench/regress.py` against b035583 with the compiler of this decision
+  (`target/regress-l773.txt`): the programs -5.0 % (nbody) to +0.5 %
+  (mandelbrot 1246.7 to 1253.2 ms, countwords 166.8 to 167.7), rtiow -4.5
+  to -0.0 %, the peaks -10.1 to +0.3 %; no form of `net` or `unix` slower
+  by 3 %. Flagged: `http textResponse` +7.6 %, `json stringify` +4.3 %,
+  `strings indexOf.1` +7.1 %, `strings trim` +4.7 %, and seven forms of
+  `strings` of 1.7 to 2.7 ns (`startsWith.1` +4.7 %, `startsWith.8` +3.0
+  %, `endsWith.2` +3.5 %, `less` +4.0 %, `slice` +4.0 %, `padStart` +3.6
+  %, `bytes` +4.8 %; their runs 1.41 to 2.04 ns with both compilers).
+  The group again, 21 runs: none of the seven by 3 %, `indexOf.1` +7.3 %,
+  `trim` +3.8 %.
+  Point 6 after this decision. Flagged at their place and not slower
+  over the 24 places: `http textResponse` (+0.14 %, 0.32) and `strings
+  trim` (+0.92 %, 1.26: not slower by twice its standard error). Not
+  held: `json stringify` (+0.5 to +1.2 % over the places, four sweeps;
+  fewer instructions, more decoded again), and by the letter of the
+  point `strings indexOf.1` (+2.74 %, 1.15: the same code at the same two
+  times, the places of its task not shared alike by the sweep). The 8
+  points of the goal are not all true: not pushed.

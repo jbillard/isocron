@@ -20,6 +20,13 @@ shows its cause) or refused before a push.
 
   bench/machine.sh run --script bench/regress.py OLD_ISCC NEW_ISCC \\
       [--runs 11] [--prim-runs 11] [--only corpus,countwords,rtiow,memory,primitives]
+      [--places 16 [--groups control,http,json]] [--programs regexredux,fasta]
+
+`--places N`: the primitives at N places of their code instead of one
+(`primitives` below); both compilers must read ISC_LINK_ARGS (D772: for
+one before it, a build of its sources with those lines of `iscc`).
+`--programs a,b`: the times of those programs only (one flagged, measured
+again).
 
 Under the protocol of the machine (`bench/machine.sh apply single` first).
 """
@@ -67,9 +74,14 @@ def log(*a):
     print(*a, flush=True)
 
 
-def build(iscc, src, out):
+def build(iscc, src, out, place=0):
+    """`src` built by `iscc`; at a place of its code other than the one of
+    the linker when `place` is not 0: the functions of the program and of
+    the runtime in the order of the shuffle of that seed (ISC_LINK_ARGS,
+    D772)."""
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    subprocess.run([iscc, "build", os.path.basename(src), "-o", out], cwd=os.path.dirname(src), check=True, stdout=subprocess.DEVNULL)
+    env = dict(os.environ, ISC_LINK_ARGS="--shuffle-sections=.text*=%d" % place) if place else None
+    subprocess.run([iscc, "build", os.path.basename(src), "-o", out], cwd=os.path.dirname(src), check=True, stdout=subprocess.DEVNULL, env=env)
 
 
 def cpus(threads):
@@ -128,6 +140,8 @@ def compare_peak(name, old, new):
 def programs(a, builds):
     """The corpus, walk and countwords: times, then peaks."""
     for name, src, args, stdin, threads in CORPUS:
+        if a.programs and name not in a.programs:
+            continue
         if a.only and name != "countwords" and "corpus" not in a.only:
             continue
         if a.only and name == "countwords" and "countwords" not in a.only and "corpus" not in a.only:
@@ -180,7 +194,14 @@ def primitives(a, compilers):
     """The groups of bench/primitives, each started as bench/primitives/run.py
     starts it (its server, its input, its client); the two builds
     alternated, the median of each form; a form 3 % slower, or whose
-    checksums differ: a regression."""
+    checksums differ: a regression. With `--places N` (D772), the groups
+    of `--groups` at N places of their code (the order of the functions of
+    the program and of the runtime shuffled by the linker, the same seed
+    for both compilers), `--prim-runs` runs alternated at each: for each
+    form the mean over the places of its medians and the differences by
+    place; a form slower by more than twice the standard error of those
+    differences: a regression (the place of the code moves a form by
+    several percent either way: one place says nothing of a compiler)."""
     here = os.path.join(ROOT, "bench", "primitives")
     # (its functions alone: the file runs its `main` when it is executed)
     path = os.path.join(here, "run.py")
@@ -190,12 +211,12 @@ def primitives(a, compilers):
     R = types.SimpleNamespace(**defs)
     cpu = R.bench_cpu()
     groups = sorted(f[:-4] for f in os.listdir(here) if f.endswith(".isc") and os.path.exists(os.path.join(here, f[:-4] + ".c")))
+    if a.groups:
+        groups = [g for g in groups if g in a.groups]
+    places = list(range(1, a.places + 1)) if a.places else [0]
     for g in groups:
         text = open(os.path.join(here, g + ".isc")).read()
-        bins = {}
-        for v, iscc in compilers.items():
-            bins[v] = os.path.join(WORK, v, "prim-" + g)
-            build(iscc, os.path.join(here, g + ".isc"), bins[v])
+        bins = {v: os.path.join(WORK, v, "prim-" + g) for v in compilers}
         libs = ["-l:libssl.so.3", "-l:libcrypto.so.3"] if "// bench-server: tls" in text or "// bench-client: tls" in text else []
         server, extra = None, []
         if "// bench-server: tls" in text:
@@ -217,9 +238,15 @@ def primitives(a, compilers):
             subprocess.run(["gcc", "-O2", os.path.join(here, "https_client.c"), "-o", client] + libs, check=True)
             served = (os.path.join(R.build, "tls"), client)
         res = {"old": {}, "new": {}}
+        # (by place: the median of each form for each compiler)
+        med = {"old": {}, "new": {}}
         rounds = str(a.rounds)
         try:
-            for r in range(a.prim_runs):
+            for place, r in ((p, r) for p in places for r in range(a.prim_runs)):
+                if r == 0:
+                    for v, iscc in compilers.items():
+                        build(iscc, os.path.join(here, g + ".isc"), bins[v], place)
+                    res = {"old": {}, "new": {}}
                 for v in ("old", "new") if r % 2 == 0 else ("new", "old"):
                     b = bins[v]
                     if served:
@@ -240,10 +267,33 @@ def primitives(a, compilers):
                         lines = R.run([b, rounds] + extra, cpu, env)
                     for name, (ns, chk) in lines.items():
                         res[v].setdefault(name, []).append((ns, chk))
+                if a.places and r == a.prim_runs - 1:
+                    for v in res:
+                        for name, xs in res[v].items():
+                            med[v].setdefault(name, []).append(statistics.median(x for x, _ in xs))
+                    for name in res["old"]:
+                        if {c for _, c in res["old"][name]} != {c for _, c in res["new"].get(name, res["old"][name])}:
+                            regressions.append("%s %s: the checksums differ (place %d)" % (g, name, place))
         finally:
             if server:
                 server.kill()
                 server.wait()
+        if a.places:
+            slower = 0
+            for name, o in med["old"].items():
+                n = med["new"].get(name)
+                if not n:
+                    regressions.append("%s %s: no longer measured" % (g, name))
+                    continue
+                dd = [100 * (y / x - 1) for x, y in zip(o, n)]
+                d, se = statistics.mean(dd), statistics.stdev(dd) / len(dd) ** 0.5
+                flag = d > 2 * se
+                slower += flag
+                log("%-8s %-24s %10.3f -> %10.3f  %+6.2f %% (standard error %.2f, %2d of %d places slower)  [%.3f-%.3f / %.3f-%.3f]%s" % (g, name, statistics.mean(o), statistics.mean(n), d, se, sum(x > 0 for x in dd), len(dd), min(o), max(o), min(n), max(n), "  SLOWER" if flag else ""))
+                if flag:
+                    regressions.append("%s %s: %+.2f %% over %d places (standard error %.2f; %.3f to %.3f ns)" % (g, name, d, len(dd), se, statistics.mean(o), statistics.mean(n)))
+            log("%-8s %d forms over %d places, %d slower by more than twice the standard error" % (g, len(med["old"]), len(places), slower))
+            continue
         # (two binaries the same byte for byte: what moves is the machine)
         same_bin = open(bins["old"], "rb").read() == open(bins["new"], "rb").read()
         moved = 0
@@ -273,11 +323,18 @@ def main():
     ap.add_argument("--prim-runs", type=int, default=11)
     ap.add_argument("--rounds", type=int, default=200)
     ap.add_argument("--only", default="")
+    ap.add_argument("--places", type=int, default=0)
+    ap.add_argument("--groups", default="")
+    ap.add_argument("--programs", default="")
     a = ap.parse_args()
+    a.programs = [x for x in a.programs.split(",") if x]
     a.only = [x for x in a.only.split(",") if x]
+    a.groups = [x for x in a.groups.split(",") if x]
     compilers = {"old": os.path.realpath(a.old), "new": os.path.realpath(a.new)}
     builds = {"old": {}, "new": {}}
     for v, iscc in compilers.items():
+        if a.only == ["primitives"]:
+            break
         for name, src, _, _, _ in CORPUS:
             builds[v][name] = os.path.join(WORK, v, name)
             build(iscc, src, builds[v][name])

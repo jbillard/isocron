@@ -1193,6 +1193,12 @@ fn link_linux_static(obj: &[PathBuf], pre: Option<&Path>, rt: &Path, out: &Path,
     if !debug {
         a.push("-s".into());
     }
+    // more arguments for the linker, for the measures (D772: `ISC_LINK_ARGS=
+    // --shuffle-sections=.text*=7` puts the functions of the program and of
+    // the runtime in another order, one place of the code among all)
+    if let Ok(more) = std::env::var("ISC_LINK_ARGS") {
+        a.extend(more.split_whitespace().map(|x| x.into()));
+    }
     run_linker("ld.lld", "gnu", a, &rust_lld)?;
     let bytes = std::fs::read(out).map_err(|e| format!("cannot read `{}`: {}", out.display(), e))?;
     check_static_relocations(&bytes).map(|_| ()).map_err(|e| format!("`{}`: {} (a fault of iscc)", out.display(), e))

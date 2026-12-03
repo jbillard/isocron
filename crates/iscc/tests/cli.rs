@@ -115,3 +115,33 @@ fn version_of_the_compiler() {
     let out = String::from_utf8(o.stdout).unwrap();
     assert!(out.starts_with(&format!("iscc {} (", env!("CARGO_PKG_VERSION"))), "{}", out);
 }
+
+/// `ISC_LINK_ARGS` (D772): its words reach the linker of a static program
+/// of Linux. With `--shuffle-sections=.text*=N` the functions of the
+/// program and of the runtime are in another order (another file), the
+/// program the same; a word the linker does not know fails the build.
+#[test]
+fn link_args_of_the_environment_reach_the_linker() {
+    // (a program built with `ISC_ALLOC=glibc` in the environment is linked
+    // with glibc by another path, which does not read the variable: the
+    // second run of the suite; the static link is the one of Linux only)
+    if !cfg!(target_os = "linux") || std::env::var("ISC_ALLOC").map(|v| v == "glibc").unwrap_or(false) || std::env::var("ISC_CC").is_ok() {
+        return;
+    }
+    let src = tmp("cli_link_args.isc");
+    std::fs::write(&src, "function f(n: i64): i64 {\n    return n < 2 ? n : f(n - 1) + f(n - 2);\n}\n\naction main(args: string[k]): i32 {\n    print(sum(map(iota(20), f)));\n    print(args.length);\n    return 0;\n}\n").unwrap();
+    let s = src.to_str().unwrap();
+    let mut files = Vec::new();
+    for (name, more) in [("cli_link_args_0", None), ("cli_link_args_3", Some("--shuffle-sections=.text*=3")), ("cli_link_args_4", Some("--shuffle-sections=.text*=4"))] {
+        let out = tmp(name);
+        let env: Vec<(&str, &str)> = more.iter().map(|m| ("ISC_LINK_ARGS", *m)).collect();
+        let (code, err) = iscc(&["build", s, "-o", out.to_str().unwrap()], &env);
+        assert_eq!(code, 0, "{:?}: {}", more, err);
+        let r = run_bin(&out, &["a", "b"]);
+        assert_eq!((r.code, r.stdout.as_str()), (0, "10945\n2\n"), "{:?}: {}", more, r.stderr);
+        files.push(std::fs::read(&out).unwrap());
+    }
+    assert!(files[0] != files[1] && files[1] != files[2], "the same file with and without a shuffle of its sections: the words did not reach the linker");
+    let (code, err) = iscc(&["build", s, "-o", tmp("cli_link_args_bad").to_str().unwrap()], &[("ISC_LINK_ARGS", "--no-such-word-of-a-linker")]);
+    assert!(code != 0, "an unknown word of the linker accepted: {}", err);
+}

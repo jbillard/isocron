@@ -23,6 +23,22 @@
 - The image of the Benchmarks Game builds again: the versions of the
   crates of the Rust programs are fixed by a `Cargo.lock` (the newest
   `getrandom` asks for an edition that Cargo 1.84.1 does not read) (D770).
+- The test that bytes are UTF-8 (`stringOf`, `utf8`, `http.text`) no
+  longer saves two registers and tests an empty rest for a text of whole
+  blocks of 64 bytes (since 0.10.0): 237 instructions for 1 KiB of ASCII
+  against 255 (244 in 0.9.1); `http.text` of a body of 1 KiB as fast as in
+  0.9.1 again (it was 2.7 % slower) (D772).
+- A server of one loop (`net.serverOf`, `http.serve` on one thread) no
+  longer asks the system for the processors of the program before each
+  of its first 64 waits (since 0.10.0: 63 calls of `sched_getaffinity` at
+  the start of each server): 200 exchanges of 64 bytes through a server
+  6.94 us each, 7.03 with them (6.81 to 6.84 with the compiler of the
+  reference of D743) (D772).
+- `iscc build` gives the words of the variable `ISC_LINK_ARGS` to the
+  linker of a static program of Linux: `ISC_LINK_ARGS=
+  --shuffle-sections=.text*=7` puts the functions of the program and of
+  the runtime in another order, to measure a program at several places of
+  its code (`bench/regress.py --places`) (D772).
 
 ## 0.10.1 — 2026-12-02
 

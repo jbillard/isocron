@@ -2499,18 +2499,30 @@ fn ascii(b: &[u8]) -> bool {
 
 pub fn utf8_check(b: &[u8]) -> Result<(), usize> {
     let mut at = 0;
-    let blocks = b.chunks_exact(64);
-    let rest = blocks.remainder();
-    for c in blocks {
+    for c in b.chunks_exact(64) {
         if c.iter().fold(0u8, |a, &x| a | x) >= 0x80 {
             break;
         }
         at += 64;
     }
-    // the bytes after the whole blocks (a short text: all of it) tested
-    // the same way, when the blocks were ASCII (D440: the lines of a
-    // request, shorter than a block, went to `from_utf8` whole)
-    if at == b.len() - rest.len() && ascii(rest) {
+    // a text of whole blocks, all ASCII: nothing left
+    if at == b.len() {
+        return Ok(());
+    }
+    utf8_rest(b, at)
+}
+
+/// The end of `utf8_check`, the blocks before `at` ASCII: the bytes after
+/// the whole blocks (a short text: all of it) tested the same way, when
+/// the blocks were ASCII (D440: the lines of a request, shorter than a
+/// block, went to `from_utf8` whole), else `from_utf8` from `at`. Called
+/// last by `utf8_check`, not part of it (D772: with the words of `ascii`
+/// in it, `utf8_check` saved and restored two more registers and tested a
+/// rest that a text of whole blocks does not have: 255 instructions
+/// against 244 for 1 KiB, `http.text` of a body of 1 KiB 2.7 % slower).
+#[inline(never)]
+fn utf8_rest(b: &[u8], at: usize) -> Result<(), usize> {
+    if at == b.len() - b.len() % 64 && ascii(&b[at..]) {
         return Ok(());
     }
     match core::str::from_utf8(&b[at..]) {

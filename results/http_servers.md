@@ -40,10 +40,9 @@ falls a little when wrk starts, which maps the same library: its pages
 then shared by one more process (a peak under the memory at rest). The
 server of Isocron calls no C library: its Pss is its Rss.
 
-Measured with the compiler of D760 (the `iscc` built from the sources of
-its commit, the server it makes the same byte for byte), 2026-12-01, with
-the client of D757, 10 s a point; Isocron 0.9.0 (rounds alternated with
-it, D760) in the text after each table.
+Measured with the compiler of D771 (the `iscc` built from the sources of
+its commit), 2026-12-03, with the client of D757, 10 s a point; Isocron
+0.9.0 (rounds alternated with it, D772) in the text after each table.
 
 ## The server on 2 cores, the client on 6
 
@@ -54,73 +53,73 @@ connections on): the measure of the cost of a request. (At 03b2847, D535:
 
 | server | 1 conn. | 16 conn. | 256 conn. | 1024 conn. |
 | :-- | --: | --: | --: | --: |
-| Isocron `serve` | 76308 (0.51 cores) | 426292 (2.02 cores) | 479086 (2.03 cores) | 408228 (2.00 cores) |
-| Isocron `serve`, an action | 76077 (0.52 cores) | 438080 (2.02 cores) | 477815 (2.03 cores) | 451134 (2.01 cores) |
-| nginx (2 workers) | 71936 (0.57 cores) | 351847 (2.02 cores) | 365626 (2.02 cores) | 339859 (2.00 cores) |
-| lighttpd | 70761 (0.63 cores) | 182308 (1.01 cores) | 196156 (1.01 cores) | 176510 (1.00 cores) |
-| ceiling, 1 thread | 77406 (0.51 cores) | 264062 (1.01 cores) | 283755 (1.01 cores) | 255587 (1.00 cores) |
-| ceiling, 2 threads | 81422 (0.47 cores) | 513179 (2.02 cores) | 553146 (2.02 cores) | 533049 (1.99 cores) |
+| Isocron `serve` | 75968 (0.51 cores) | 438461 (2.02 cores) | 478180 (2.02 cores) | 452320 (2.01 cores) |
+| Isocron `serve`, an action | 76466 (0.51 cores) | 438870 (2.02 cores) | 480042 (2.02 cores) | 464427 (2.00 cores) |
+| nginx (2 workers) | 71966 (0.57 cores) | 363729 (2.02 cores) | 378386 (2.03 cores) | 350858 (2.00 cores) |
+| lighttpd | 69918 (0.64 cores) | 180676 (1.01 cores) | 191403 (1.01 cores) | 173631 (1.00 cores) |
+| ceiling, 1 thread | 81374 (0.48 cores) | 265205 (1.01 cores) | 281951 (1.01 cores) | 261784 (1.00 cores) |
+| ceiling, 2 threads | 81489 (0.48 cores) | 513857 (2.02 cores) | 563992 (2.02 cores) | 530284 (2.00 cores) |
 
 | Isocron over | 1 conn. | 16 conn. | 256 conn. | 1024 conn. |
 | :-- | --: | --: | --: | --: |
-| `serve` over nginx | 106.1 % | 121.2 % | 131.0 % | 120.1 % |
-| `serve` over the ceiling of 2 threads | 93.7 % | 83.1 % | 86.6 % | 76.6 % |
-| `serve`, an action over nginx | 105.8 % | 124.5 % | 130.7 % | 132.7 % |
-| `serve`, an action over the ceiling of 2 threads | 93.4 % | 85.4 % | 86.4 % | 84.6 % |
+| `serve` over nginx | 105.6 % | 120.5 % | 126.4 % | 128.9 % |
+| `serve` over the ceiling of 2 threads | 93.2 % | 85.3 % | 84.8 % | 85.3 % |
+| `serve`, an action over nginx | 106.3 % | 120.7 % | 126.9 % | 132.4 % |
+| `serve`, an action over the ceiling of 2 threads | 93.8 % | 85.4 % | 85.1 % | 87.6 % |
 
 The latency of 50 % of the requests (wrk):
 
 | server | 1 conn. | 16 conn. | 256 conn. | 1024 conn. |
 | :-- | --: | --: | --: | --: |
-| Isocron `serve` | 12.00us | 36.00us | 516.00us | 2.16ms |
-| Isocron `serve`, an action | 12.00us | 35.00us | 513.00us | 2.13ms |
-| nginx (2 workers) | 13.00us | 52.00us | 697.00us | 2.83ms |
-| lighttpd | 13.00us | 85.00us | 1.29ms | 5.80ms |
-| ceiling, 1 thread | 12.00us | 52.00us | 0.88ms | 3.79ms |
-| ceiling, 2 threads | 11.00us | 26.00us | 446.00us | 1.83ms |
+| Isocron `serve` | 12.00us | 35.00us | 516.00us | 2.15ms |
+| Isocron `serve`, an action | 12.00us | 35.00us | 513.00us | 2.12ms |
+| nginx (2 workers) | 13.00us | 44.00us | 671.00us | 2.78ms |
+| lighttpd | 13.00us | 86.00us | 1.33ms | 5.89ms |
+| ceiling, 1 thread | 11.00us | 51.00us | 0.89ms | 3.77ms |
+| ceiling, 2 threads | 11.00us | 29.00us | 438.00us | 1.84ms |
 
 The latency of 99 % of the requests (wrk):
 
 | server | 1 conn. | 16 conn. | 256 conn. | 1024 conn. |
 | :-- | --: | --: | --: | --: |
-| Isocron `serve` | 17.00us | 64.00us | 0.87ms | 3.92ms |
-| Isocron `serve`, an action | 17.00us | 60.00us | 0.87ms | 3.92ms |
-| nginx (2 workers) | 18.00us | 95.00us | 1.08ms | 5.09ms |
-| lighttpd | 18.00us | 199.00us | 2.83ms | 12.93ms |
-| ceiling, 1 thread | 15.00us | 111.00us | 1.39ms | 7.00ms |
-| ceiling, 2 threads | 15.00us | 59.00us | 754.00us | 3.54ms |
+| Isocron `serve` | 17.00us | 56.00us | 0.86ms | 3.92ms |
+| Isocron `serve`, an action | 17.00us | 60.00us | 0.86ms | 3.78ms |
+| nginx (2 workers) | 19.00us | 77.00us | 1.06ms | 5.32ms |
+| lighttpd | 19.00us | 187.00us | 2.66ms | 12.08ms |
+| ceiling, 1 thread | 14.00us | 110.00us | 1.40ms | 6.37ms |
+| ceiling, 2 threads | 15.00us | 64.00us | 703.00us | 3.17ms |
 
 The memory of the server (all its processes): the sum of their Pss at rest, then its highest while wrk runs (their Rss in brackets):
 
 | server | at rest | 1 conn. | 16 conn. | 256 conn. | 1024 conn. |
 | :-- | --: | --: | --: | --: | --: |
-| Isocron `serve` | 568 KiB | 712 KiB (716 KiB) | 996 KiB (1000 KiB) | 1.0 MiB (1.0 MiB) | 1.1 MiB (1.1 MiB) |
-| Isocron `serve`, an action | 540 KiB | 620 KiB (624 KiB) | 840 KiB (844 KiB) | 912 KiB (916 KiB) | 936 KiB (940 KiB) |
-| nginx (2 workers) | 6.0 MiB | 5.8 MiB (8.5 MiB) | 5.8 MiB (8.5 MiB) | 5.8 MiB (8.5 MiB) | 5.8 MiB (8.5 MiB) |
-| lighttpd | 1.4 MiB | 1.4 MiB (2.5 MiB) | 1.4 MiB (2.6 MiB) | 2.4 MiB (3.5 MiB) | 5.3 MiB (6.4 MiB) |
-| ceiling, 1 thread | 568 KiB | 527 KiB (1.6 MiB) | 609 KiB (1.7 MiB) | 1.6 MiB (2.6 MiB) | 4.5 MiB (5.7 MiB) |
-| ceiling, 2 threads | 639 KiB | 602 KiB (1.8 MiB) | 685 KiB (1.8 MiB) | 2.1 MiB (3.3 MiB) | 7.6 MiB (8.8 MiB) |
+| Isocron `serve` | 548 KiB | 756 KiB (760 KiB) | 976 KiB (980 KiB) | 1.0 MiB (1.0 MiB) | 1.0 MiB (1.0 MiB) |
+| Isocron `serve`, an action | 560 KiB | 640 KiB (644 KiB) | 852 KiB (856 KiB) | 924 KiB (928 KiB) | 948 KiB (952 KiB) |
+| nginx (2 workers) | 6.1 MiB | 5.9 MiB (8.6 MiB) | 5.9 MiB (8.6 MiB) | 5.9 MiB (8.6 MiB) | 5.9 MiB (8.6 MiB) |
+| lighttpd | 1.6 MiB | 1.5 MiB (2.7 MiB) | 1.6 MiB (2.8 MiB) | 2.5 MiB (3.7 MiB) | 5.4 MiB (6.6 MiB) |
+| ceiling, 1 thread | 561 KiB | 529 KiB (1.6 MiB) | 583 KiB (1.7 MiB) | 1.5 MiB (2.6 MiB) | 4.5 MiB (5.7 MiB) |
+| ceiling, 2 threads | 596 KiB | 569 KiB (1.6 MiB) | 636 KiB (1.7 MiB) | 2.0 MiB (3.1 MiB) | 7.2 MiB (8.4 MiB) |
 
 Against 0.9.0 (D732: 75145, 410388, 449512 and 413544 requests a second,
 the latency of 99 % 17 us, 56 us, 0.85 ms and 3.78 ms): the memory of the
 server no longer grows with its connections, 2.7 MiB at 1024 connections
-then, 1088 KiB now, 92 KiB more than at 16 (D736 to D741: the table of the
+then, 1068 KiB now, 92 KiB more than at 16 (D736 to D741: the table of the
 connections grown in place and holding only those with bytes pending, the
 first blocks of a class of a thread taken from a run of 32 by its own
 needs, 16 connections a turn at most). In 8 rounds alternated with 0.9.0,
-nothing beside wrk, with the client of D757: +1.7, +3.4, +9.4 and +12.7 %
+nothing beside wrk, with the client of D757: +4.6, +5.3, +9.5 and +11.5 %
 requests a second with 1, 16, 256 and 1024 connections, the latency of
-50 % 12, 35, 516 us and 2.13 ms against 12, 33.5, 561.5 us and 2.42 ms, that
-of 99 % 17, 61, 870 us and 3.77 ms against 17.5, 78.5, 965 us and 4.29 ms,
-as many cores busy, the CPU time of a request 4.6 to 11.1 % lower; given
-an action +2.0, +6.2, +8.5 and +14.6 % requests, the latency of 99 % 17, 59.5, 860 us and 3.69 ms
-against 17, 84, 950 us and 4.29 ms; with 4
-threads on these 2 cores (`ISC_THREADS=4`) +10.7 and +8.5 % requests at
-256 and 1024 connections, the latency of 99 % 8.27 and 9.15 ms against
-8.31 and 9.38 ms (the slices of the system: each loop asks for 100 us while
+50 % 12, 35, 515 us and 2.14 ms against 12, 35.5, 558 us and 2.42 ms, that
+of 99 % 17, 63, 865 us and 4.17 ms against 18, 84.5, 945 us and 4.46 ms,
+as many cores busy, the CPU time of a request 5.1 to 9.6 % lower; given
+an action +6.3, +7.2, +12.7 and +11.9 % requests, the latency of 99 % 18, 66, 880 us and 4.25 ms
+against 19, 118 us, 1.03 and 4.90 ms; with 4
+threads on these 2 cores (`ISC_THREADS=4`) +10.8 and +12.0 % requests at
+256 and 1024 connections, the latency of 99 % 8.27 and 9.35 ms against
+8.30 and 9.97 ms (the slices of the system: each loop asks for 100 us while
 the loops outnumber the processors, D743). Against nginx at 16
-connections, 6 rounds alternated: the latency of 50 % 35 against 43.5 us,
-that of 99 % 62.5 against 71.5 (given an action 60, below nginx at each
+connections, 6 rounds alternated: the latency of 50 % 36 against 46 us,
+that of 99 % 66 against 80 (given an action 66, below nginx at each
 round; D758: the connections watched edge-triggered, each answered in the
 order of its request; 82 against 71 before, D757). In 0.9.0 the kernel gave
 each connection to the listener of one loop by a hash of its addresses
@@ -145,67 +144,70 @@ request, one `epoll_wait` for about 6 of them): the gap is in the program.
 
 | server | 1 conn. | 16 conn. | 256 conn. | 1024 conn. |
 | :-- | --: | --: | --: | --: |
-| Isocron `serve` | 76035 (0.52 cores) | 782302 (3.95 cores) | 1004101 (4.04 cores) | 969729 (4.01 cores) |
-| Isocron `serve`, an action | 78256 (0.52 cores) | 789483 (3.94 cores) | 1000516 (4.05 cores) | 962096 (4.01 cores) |
-| nginx (4 workers) | 73299 (0.56 cores) | 569388 (3.35 cores) | 781992 (4.05 cores) | 746716 (4.00 cores) |
-| lighttpd | 71192 (0.63 cores) | 188176 (1.01 cores) | 199401 (1.01 cores) | 177017 (1.00 cores) |
-| ceiling, 1 thread | 83597 (0.48 cores) | 268563 (1.01 cores) | 292769 (1.01 cores) | 265029 (1.00 cores) |
-| ceiling, 4 threads | 83111 (0.48 cores) | 799415 (3.68 cores) | 1003860 (3.79 cores) | 963583 (3.57 cores) |
+| Isocron `serve` | 77061 (0.51 cores) | 779218 (3.95 cores) | 1001182 (4.05 cores) | 952006 (4.01 cores) |
+| Isocron `serve`, an action | 72955 (0.55 cores) | 782374 (3.94 cores) | 998276 (4.05 cores) | 979941 (4.01 cores) |
+| nginx (4 workers) | 71853 (0.57 cores) | 641553 (3.81 cores) | 774322 (4.02 cores) | 734736 (4.00 cores) |
+| lighttpd | 71043 (0.63 cores) | 186497 (1.01 cores) | 199286 (1.02 cores) | 177682 (1.00 cores) |
+| ceiling, 1 thread | 83466 (0.48 cores) | 268935 (1.01 cores) | 290476 (1.01 cores) | 260505 (0.99 cores) |
+| ceiling, 4 threads | 82157 (0.47 cores) | 772518 (3.37 cores) | 1013797 (3.82 cores) | 1009360 (3.82 cores) |
 
 | Isocron over | 1 conn. | 16 conn. | 256 conn. | 1024 conn. |
 | :-- | --: | --: | --: | --: |
-| `serve` over nginx | 103.7 % | 137.4 % | 128.4 % | 129.9 % |
-| `serve` over the ceiling of 4 threads | 91.5 % | 97.9 % | 100.0 % | 100.6 % |
-| `serve`, an action over nginx | 106.8 % | 138.7 % | 127.9 % | 128.8 % |
-| `serve`, an action over the ceiling of 4 threads | 94.2 % | 98.8 % | 99.7 % | 99.8 % |
+| `serve` over nginx | 107.2 % | 121.5 % | 129.3 % | 129.6 % |
+| `serve` over the ceiling of 4 threads | 93.8 % | 100.9 % | 98.8 % | 94.3 % |
+| `serve`, an action over nginx | 101.5 % | 121.9 % | 128.9 % | 133.4 % |
+| `serve`, an action over the ceiling of 4 threads | 88.8 % | 101.3 % | 98.5 % | 97.1 % |
 
 The latency of 50 % of the requests (wrk):
 
 | server | 1 conn. | 16 conn. | 256 conn. | 1024 conn. |
 | :-- | --: | --: | --: | --: |
-| Isocron `serve` | 12.00us | 17.00us | 237.00us | 1.00ms |
-| Isocron `serve`, an action | 12.00us | 17.00us | 236.00us | 1.00ms |
-| nginx (4 workers) | 13.00us | 25.00us | 312.00us | 1.33ms |
-| lighttpd | 13.00us | 84.00us | 1.27ms | 5.78ms |
-| ceiling, 1 thread | 11.00us | 51.00us | 844.00us | 3.73ms |
-| ceiling, 4 threads | 11.00us | 17.00us | 126.00us | 509.00us |
+| Isocron `serve` | 12.00us | 17.00us | 237.00us | 1.01ms |
+| Isocron `serve`, an action | 12.00us | 17.00us | 234.00us | 0.99ms |
+| nginx (4 workers) | 13.00us | 24.00us | 310.00us | 1.32ms |
+| lighttpd | 13.00us | 84.00us | 1.28ms | 5.77ms |
+| ceiling, 1 thread | 11.00us | 51.00us | 0.85ms | 3.77ms |
+| ceiling, 4 threads | 11.00us | 17.00us | 128.00us | 495.00us |
 
 The latency of 99 % of the requests (wrk):
 
 | server | 1 conn. | 16 conn. | 256 conn. | 1024 conn. |
 | :-- | --: | --: | --: | --: |
-| Isocron `serve` | 17.00us | 29.00us | 411.00us | 1.75ms |
-| Isocron `serve`, an action | 17.00us | 28.00us | 413.00us | 1.73ms |
-| nginx (4 workers) | 17.00us | 54.00us | 534.00us | 2.31ms |
-| lighttpd | 18.00us | 160.00us | 2.54ms | 12.42ms |
-| ceiling, 1 thread | 14.00us | 107.00us | 1.43ms | 5.29ms |
-| ceiling, 4 threads | 14.00us | 27.00us | 3.65ms | 4.91ms |
+| Isocron `serve` | 17.00us | 28.00us | 412.00us | 1.78ms |
+| Isocron `serve`, an action | 17.00us | 28.00us | 414.00us | 1.74ms |
+| nginx (4 workers) | 18.00us | 41.00us | 570.00us | 2.48ms |
+| lighttpd | 18.00us | 167.00us | 2.56ms | 12.39ms |
+| ceiling, 1 thread | 14.00us | 108.00us | 1.42ms | 6.29ms |
+| ceiling, 4 threads | 14.00us | 31.00us | 3.43ms | 2.03ms |
 
 The memory of the server (all its processes): the sum of their Pss at rest, then its highest while wrk runs (their Rss in brackets):
 
 | server | at rest | 1 conn. | 16 conn. | 256 conn. | 1024 conn. |
 | :-- | --: | --: | --: | --: | --: |
-| Isocron `serve` | 584 KiB | 728 KiB (732 KiB) | 1.1 MiB (1.1 MiB) | 1.3 MiB (1.4 MiB) | 1.4 MiB (1.4 MiB) |
-| Isocron `serve`, an action | 560 KiB | 708 KiB (712 KiB) | 1.1 MiB (1.1 MiB) | 1.3 MiB (1.3 MiB) | 1.3 MiB (1.3 MiB) |
-| nginx (4 workers) | 6.0 MiB | 5.8 MiB (8.8 MiB) | 5.7 MiB (8.8 MiB) | 5.8 MiB (8.8 MiB) | 5.7 MiB (8.8 MiB) |
-| lighttpd | 1.5 MiB | 1.5 MiB (2.7 MiB) | 1.5 MiB (2.8 MiB) | 2.5 MiB (3.7 MiB) | 5.4 MiB (6.6 MiB) |
-| ceiling, 1 thread | 629 KiB | 606 KiB (1.7 MiB) | 647 KiB (1.7 MiB) | 1.6 MiB (2.7 MiB) | 4.6 MiB (5.7 MiB) |
-| ceiling, 4 threads | 635 KiB | 601 KiB (1.7 MiB) | 685 KiB (1.8 MiB) | 2.3 MiB (3.5 MiB) | 8.6 MiB (9.8 MiB) |
+| Isocron `serve` | 576 KiB | 720 KiB (724 KiB) | 1.1 MiB (1.1 MiB) | 1.3 MiB (1.3 MiB) | 1.4 MiB (1.4 MiB) |
+| Isocron `serve`, an action | 532 KiB | 676 KiB (680 KiB) | 1.0 MiB (1.0 MiB) | 1.2 MiB (1.2 MiB) | 1.3 MiB (1.3 MiB) |
+| nginx (4 workers) | 5.7 MiB | 5.6 MiB (8.5 MiB) | 5.5 MiB (8.5 MiB) | 5.5 MiB (8.5 MiB) | 5.5 MiB (8.5 MiB) |
+| lighttpd | 1.5 MiB | 1.5 MiB (2.7 MiB) | 1.5 MiB (2.7 MiB) | 2.4 MiB (3.6 MiB) | 5.4 MiB (6.6 MiB) |
+| ceiling, 1 thread | 588 KiB | 504 KiB (1.6 MiB) | 617 KiB (1.7 MiB) | 1.5 MiB (2.6 MiB) | 4.5 MiB (5.7 MiB) |
+| ceiling, 4 threads | 726 KiB | 699 KiB (1.8 MiB) | 788 KiB (1.9 MiB) | 2.4 MiB (3.6 MiB) | 8.7 MiB (9.9 MiB) |
 
 With the client of D757 (wrk on 4 cores and their siblings) the servers
-are the limit from 256 connections on: Isocron and the ceiling on 3.8 to
-4.0 cores (the ceiling kept 3.1 to 3.3 when wrk ran on 4 CPUs, D742: 85 %
-of wrk's cycles in the kernel); at 16 connections the ceiling and nginx
-keep 3.5 to 3.7 of their cores busy, Isocron 3.94. Against 0.9.0 (D732:
+are the limit from 256 connections on: Isocron on 4.0 cores, the ceiling
+on 3.8 (the ceiling kept 3.1 to 3.3 when wrk ran on 4 CPUs, D742: 85 %
+of wrk's cycles in the kernel); at 16 connections the ceiling keeps 3.4
+of its cores busy, nginx 3.8, Isocron 3.95. Against 0.9.0 (D732:
 75693, 702499, 796872 and 766015 requests a second, on 3.67 to 3.96 cores;
 4.7 MiB at 1024 connections): 1.4 MiB at 1024 connections, and in 8
 rounds alternated with 0.9.0, nothing beside wrk, with the client of
-D757: +1.0, +17.1, +15.3 and +15.5 % requests a second with 1, 16, 256
-and 1024 connections, the latency of 99 % 17, 29, 417.5 us and 1.75 ms
-against 17, 48.5, 679 us and 2.00 ms, that of 50 % 12, 17, 239 us and 1.00 ms against 12, 23, 260.5 us and 1.14 ms, the CPU time of a request
-6.5 to 12.4 % lower; given an action +0.3, +12.6, +12.0 and +14.5 %
-requests, the latency of 50 % 239 against 254.5 us at 256 connections,
-that of 99 % 415.5 against 601 us (with wrk the limit, before D757, 151
+D757: -1.4, +24.7, +14.7 and +13.7 % requests a second with 1, 16, 256
+and 1024 connections (at 1 connection one of the 6 rounds ran while the
+rest of the machine kept 3.4 of the 4 siblings of the server's cores
+busy: 59941 requests a second, 70500 to 77527 at the others; 8 rounds
+again, the siblings at rest: 74991 against 74989, D772), the latency of 99 % 17.5, 30.5, 426 us and 1.84 ms
+against 18, 58, 665 us and 2.19 ms, that of 50 % 12, 17.5, 239.5 us and 1.00 ms against 12, 23, 275 us and 1.16 ms, the CPU time of a request
+3.6 to 12.4 % lower; given an action -0.7, +11.9, +18.1 and +9.4 %
+requests, the latency of 50 % 240.5 against 296.5 us at 256 connections,
+that of 99 % 430.5 against 690 us (with wrk the limit, before D757, 151
 against 142 us: the shape of wrk's turns, D756). The scheduler now and
 then puts two loops on one processor (a loop kept off its own for a
 moment by a thread of the kernel is taken by the balance made for the
@@ -213,7 +215,7 @@ idle sibling of another core): they stayed there 0.05 to 0.9 s, each
 waiting a tick of 4 ms for the other, the latency of 99 % then 2 to 3.5
 ms, 0.9.0 as often (D760);
 a loop that finds another loop on its processor now moves to one of its
-processors that has none (D760): 411 to 429 us at each of the 16 rounds.
+processors that has none (D760): 412 to 449 us at each of the 16 rounds.
 And the first request of a connection no longer waits for the kernel to
 grow the table of descriptors of the process (25 to 54 ms at the 64th
 descriptor, the 128th, the 256th: D759): at 256 connections the latency of

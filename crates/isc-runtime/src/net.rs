@@ -1439,9 +1439,12 @@ mod imp {
         st.wake.checks = st.wake.checks.wrapping_add(1);
         if st.wake.allowed == 0 || st.wake.checks < 64 || st.wake.checks % 4096 == 0 {
             let l = st.listener;
-            let cpus = crate::cpu_count();
             let loops = if st.shared { with_shared(|list| list.iter().find(|e| e.handles.contains(&l)).map_or(1, |e| e.servers.len())) } else { 1 };
-            st.wake.allowed = if loops <= cpus { 1 } else { 2 };
+            // (one loop is never more than the processors: they are not
+            // asked to the system, D772: each of the first 64 waits of a
+            // server of one loop called `sched_getaffinity`, 63 calls in
+            // its first exchanges, 200 of them 3 % longer)
+            st.wake.allowed = if loops <= 1 || loops <= crate::cpu_count() { 1 } else { 2 };
             // (its processor told to the other loops, and left if shared)
             if st.shared {
                 leave_shared_cpu(st);
