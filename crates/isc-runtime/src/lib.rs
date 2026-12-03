@@ -4276,6 +4276,38 @@ fn wake_all() {
     futex(&GEN.gen, FUTEX_WAKE_PRIVATE, i32::MAX as u32);
 }
 
+#[cfg(windows)]
+fn wait_caller() {
+    windows::wait_word(&SLEEP.caller, 1)
+}
+
+#[cfg(windows)]
+fn wake_caller() {
+    windows::wake_word(&SLEEP.caller)
+}
+
+/// Sleeps while `SLEEP.caller` is 1 (spurious wake-ups are allowed).
+#[cfg(all(not(target_os = "wasi"), not(windows)))]
+fn wait_caller() {
+    futex(&SLEEP.caller, FUTEX_WAIT_PRIVATE, 1);
+}
+
+/// Wakes the thread sleeping in `wait_caller`.
+#[cfg(all(not(target_os = "wasi"), not(windows)))]
+fn wake_caller() {
+    futex(&SLEEP.caller, FUTEX_WAKE_PRIVATE, 1);
+}
+
+/// (WebAssembly: the caller is the main thread, which not every host lets
+/// wait on a word; it spins, as its workers do between two looks.)
+#[cfg(target_os = "wasi")]
+fn wait_caller() {
+    core::hint::spin_loop();
+}
+
+#[cfg(target_os = "wasi")]
+fn wake_caller() {}
+
 // `memory.atomic.wait32` and `memory.atomic.notify` are unstable in Rust
 // (`stdarch_wasm_atomic_wait`): the generated module defines these two
 // functions with the LLVM intrinsics instead (`iscc`, target
@@ -4477,6 +4509,10 @@ pub struct SleepLine {
     /// Generation when the workers were created: they wait for the next one,
     /// even if they start running after it was published.
     start_gen: AtomicU32,
+    /// 1 while the caller of the job sleeps, or is about to (D768): the
+    /// word it sleeps on. Who ends the last share of the job, or opens a
+    /// loop in a slot, writes 0 and wakes it; read only otherwise.
+    caller: AtomicU32,
 }
 
 #[export_name = "isc_pool_gen"]
@@ -4496,7 +4532,7 @@ static JOB: JobLine = JobLine {
     finished: AtomicUsize::new(0),
 };
 #[export_name = "isc_pool_sleep"]
-static SLEEP: SleepLine = SleepLine { sleepers: AtomicU32::new(0), start_gen: AtomicU32::new(0) };
+static SLEEP: SleepLine = SleepLine { sleepers: AtomicU32::new(0), start_gen: AtomicU32::new(0), caller: AtomicU32::new(0) };
 
 #[cfg(any(not(target_os = "wasi"), isc_wasm_threads))]
 fn thread_count() -> usize {
@@ -4527,7 +4563,7 @@ fn thread_count() -> usize {
         s.gen.store(gen, Ordering::Relaxed);
     }
     // (D762) no worker started here: a program that shares no loop has
-    // none (`parallel_job` starts them at the first job)
+    // none (`parallel_for` starts them at the first job)
     JOB.threads.store(n, Ordering::Release);
     n
 }
@@ -4537,11 +4573,11 @@ fn thread_count() -> usize {
 static STARTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// # Safety
-/// A job published by `parallel_job` and not ended: this thread counted
+/// A job published by `parallel_for` and not ended: this thread counted
 /// before it ends (`finished`).
 unsafe fn run_share(k: usize, threads: usize) {
     // SAFETY: the address of the `Task` of the job (the contract), stored by
-    // `parallel_job` before it published the job
+    // `parallel_for` before it published the job
     let task: Task = unsafe { core::mem::transmute(JOB.task.load(Ordering::Acquire)) };
     let ctx = JOB.ctx.load(Ordering::Acquire) as *mut c_void;
     let n = JOB.n.load(Ordering::Acquire);
@@ -4621,9 +4657,13 @@ extern "C" fn worker(arg: *mut c_void) -> *mut c_void {
             // SAFETY: the job of the generation seen, its share taken: not
             // ended before this thread counts it in `finished` below
             unsafe { run_share(k, threads) };
-            JOB.finished.fetch_add(1, Ordering::AcqRel);
+            // the last share: the caller, if it sleeps (D768; `finished`
+            // written before `caller` is read, see `sleep_caller`)
+            if JOB.finished.fetch_add(1, Ordering::SeqCst) + 1 == threads {
+                wake_sleeping_caller();
+            }
         }
-        help_until_done(seen, threads, true, false);
+        help_until_done(seen, threads, false);
     }
 }
 
@@ -4716,9 +4756,12 @@ fn help_nested() -> bool {
 /// After its share: the tasks of the loops opened by the tasks still
 /// running, until every share of the job of generation `gen` is finished.
 /// A worker spins SPIN times without work, then sleeps by 50 µs; the caller
-/// of the job (`main`, which waits for it) only spins, and after TAKE_AFTER
-/// turns runs the shares no thread has started (D651).
-fn help_until_done(gen: u32, threads: usize, sleep: bool, caller: bool) {
+/// of the job (`main`, which waits for it) after TAKE_AFTER turns runs the
+/// shares no thread has started (D651), and after SPIN turns without work
+/// sleeps until the last share ends or a task opens a loop (D768: it only
+/// spun, a processor used for nothing while the others ended long shares,
+/// and taken from them where they were short of one).
+fn help_until_done(gen: u32, threads: usize, caller: bool) {
     let mut idle = 0u32;
     let mut taken = !caller;
     while JOB.finished.load(Ordering::Acquire) < threads && GEN.gen.load(Ordering::Acquire) == gen {
@@ -4739,12 +4782,40 @@ fn help_until_done(gen: u32, threads: usize, sleep: bool, caller: bool) {
             }
             continue;
         }
-        if idle < SPIN || !sleep {
-            idle = idle.saturating_add(1);
+        if idle < SPIN {
+            idle += 1;
             core::hint::spin_loop();
+        } else if caller {
+            sleep_caller(threads);
+            idle = 0;
         } else {
             pause_briefly();
         }
+    }
+}
+
+/// The caller of the job sleeps until the last share ends or a loop is
+/// opened in a slot (D768). Announced before the last look at the shares
+/// and at the slots, and each of those is written before `caller` is read,
+/// with a full fence between the write and the read on both sides (as
+/// `sleepers`): either who ends the last share, or opens a slot, sees the
+/// caller and wakes it, or the caller sees the share ended, the loop
+/// open, and does not sleep. A wake-up for nothing (a thread that read 1
+/// for a wait before this one) only makes it look again.
+fn sleep_caller(threads: usize) {
+    SLEEP.caller.store(1, Ordering::SeqCst);
+    core::sync::atomic::fence(Ordering::SeqCst);
+    if !help_nested() && JOB.finished.load(Ordering::SeqCst) < threads {
+        wait_caller();
+    }
+    SLEEP.caller.store(0, Ordering::SeqCst);
+}
+
+/// Wakes the caller of the job if it sleeps or is about to; a read of a
+/// line seldom written otherwise.
+fn wake_sleeping_caller() {
+    if SLEEP.caller.load(Ordering::SeqCst) != 0 && SLEEP.caller.swap(0, Ordering::SeqCst) != 0 {
+        wake_caller();
     }
 }
 
@@ -4788,6 +4859,10 @@ unsafe fn nested_for(n: i64, task: Task, ctx: *mut c_void) {
                 NESTED_COUNT.high.fetch_max(k + 1, Ordering::AcqRel);
             }
             slot = Some(s);
+            // tasks for the threads with nothing left to do: the caller
+            // of the job among them, if it sleeps (D768; the slot and
+            // `high` written before `caller` is read)
+            wake_sleeping_caller();
             break;
         }
     }
@@ -4903,17 +4978,6 @@ pub unsafe extern "C" fn isc_parallel_for(n: i64, task: Task, ctx: *mut c_void, 
 /// `task` and `ctx` as P1; `ctx_bytes` the size of the context, which may
 /// then be copied, or -1.
 unsafe fn parallel_for(n: i64, task: Task, ctx: *mut c_void, ctx_bytes: i64, dynamic: bool, contiguous: bool) {
-    // SAFETY: the contract of this function
-    unsafe { parallel_job(n, task, ctx, ctx_bytes, dynamic, contiguous, false) }
-}
-
-/// `parallel_for`; `sleep`: the caller, once its share is done, sleeps as
-/// the workers do while it waits for the others (the tasks of actions,
-/// which may wait for the system for long, D373), instead of spinning.
-///
-/// # Safety
-/// As `parallel_for`.
-unsafe fn parallel_job(n: i64, task: Task, ctx: *mut c_void, ctx_bytes: i64, dynamic: bool, contiguous: bool, sleep: bool) {
     if n <= 0 {
         return;
     }
@@ -4989,7 +5053,7 @@ unsafe fn parallel_job(n: i64, task: Task, ctx: *mut c_void, ctx_bytes: i64, dyn
     unsafe { run_share(0, threads) };
     JOB.finished.fetch_add(1, Ordering::AcqRel);
     let gen = GEN.gen.load(Ordering::Relaxed);
-    help_until_done(gen, threads, sleep, true);
+    help_until_done(gen, threads, true);
     BUSY.store(false, Ordering::Release);
 }
 
@@ -5008,7 +5072,7 @@ pub unsafe extern "C" fn isc_parallel_actions(n: i64, task: Task, ctx: *mut c_vo
     // SAFETY: the contract of this function
     unsafe {
         ACTIONS.fetch_add(1, Ordering::SeqCst);
-        parallel_job(n, task, ctx, ctx_bytes, true, false, true);
+        parallel_for(n, task, ctx, ctx_bytes, true, false);
         ACTIONS.fetch_sub(1, Ordering::SeqCst);
     }
 }

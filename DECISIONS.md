@@ -19902,3 +19902,47 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
   sleep after a bounded spin and be woken by the last share, measured
   against the loops of 100 us to 1 ms where the spin is what makes their
   end short (to do, on a machine at rest).
+
+- **D769 — The caller of a shared loop sleeps after its spin, woken by the
+  last share or by a loop a task opens (2026-12-03; the wait left open by
+  D768).** The caller of a loop, its share done and no share left that no
+  thread has started (D651), only spun until the others ended theirs: 30
+  loops of 8 tasks on 8 threads, 7 of 20000 steps and one of 5 million, 97
+  to 104 ticks of processor for the threads together against 49 to 53 for
+  the program on one thread, 49 to 51 of them the caller's. It now does
+  what a worker without work does, no number added: SPIN turns (1024, the
+  loops opened by tasks looked at each turn), then it sleeps, on a word
+  of the line of `sleepers` (`caller`: 1 while it sleeps or is about to).
+  Who ends the last share of the job (the worker that makes `finished` the
+  number of threads), or opens a loop in a slot (`nested_for`), reads the
+  word and, where it is 1, writes 0 and wakes the caller: a read of a line
+  seldom written otherwise. Announced before the last look at the shares
+  and at the slots, each of those written before the word is read, a full
+  fence between the write and the read on both sides, as `sleepers`: no
+  wake-up is lost, and one for nothing (a thread that read 1 for a wait
+  before) only makes the caller look again. No period: the caller woken
+  by a loop opened takes its tasks as before, spins its turns, sleeps
+  again. The same program: 50 to 54 ticks, the caller 2 to 8. The
+  parameter `sleep` of the job is gone (the tasks of actions, D373, whose
+  caller slept by 50 us as the workers do: it sleeps until woken). Linux
+  (futex) and Windows (`WaitOnAddress`); WebAssembly unchanged: the caller
+  there is the main thread, which not every host lets wait on a word (the
+  browsers refuse it), and its workers without work spin too. Not
+  treated: the caller of a loop opened by a task (`nested_for`), which
+  spins while the threads that took tasks of its loop end the one they
+  run (a task each at most; its slot is the line the servers open at each
+  request, D410: to measure before a word is added to it). Tests:
+  `the_caller_of_a_shared_loop_sleeps_while_it_waits` (the processor time
+  of the threads together, whichever runs the long task, less than one
+  and a half times that on one thread; fails with the runtime before, 4
+  runs of 4) and `the_caller_that_sleeps_is_woken` (3000 loops whose
+  caller sleeps, then loops opened by tasks 4 to 7 ms apart: the caller
+  woken 44 to 56 times by them, counted under strace; the output of one
+  thread on 2, 8 and 16; a first form of that program, the caller's task
+  of 4 us and the loops opened one after the other, run 225 times with 2,
+  8 and 16 threads on 16, 3 and 1 processors: none wrong, none without
+  end). A first test read the processor time of the
+  first thread of the process, which does not run `main` (its body runs
+  on a second thread, for its stack; the `[0, 47, 25, ...]` of D768
+  already showed it): it passed with the runtime before too, seen by
+  running it with that runtime, and was replaced.

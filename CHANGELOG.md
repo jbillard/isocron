@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The thread that calls a shared loop sleeps while it waits for the other
+  threads to end their part, instead of spinning until they do: where the
+  tasks are of unequal lengths, or the processors shared with other
+  programs, it no longer uses a processor for nothing (D769).
+
 ## 0.10.1 — 2026-12-02
 
 - The first request of a server of `http.serve`, sent the instant its

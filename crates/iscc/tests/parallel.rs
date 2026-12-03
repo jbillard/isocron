@@ -680,6 +680,44 @@ fn a_parallel_loop_is_shared_and_no_other() {
     }
 }
 
+/// D768: the caller of a shared loop, its share done, sleeps until the
+/// others end theirs. 30 loops of 8 tasks on 8 threads, 7 of 20000 steps
+/// and one of 5 million: the threads together use the processor time of
+/// the tasks, that of the program on one thread (50 to 53 ticks against 49
+/// to 53), not that and a thread spinning through each long task (97 to
+/// 104 before, 49 to 51 of them the caller's: `the caller did not sleep`).
+/// Whichever thread runs the long task: the measure is the sum.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_caller_of_a_shared_loop_sleeps_while_it_waits() {
+    let src = "function work(i: i64, n: i64): i64 {\n    return fold(iota(n), i, (a, x) => (a * 31 + x) % 1000003);\n}\n\naction main(args: string[k]): i32 {\n    print(fold(iota(30), 0, (a, r) => (a + sum(parallel map(iota(8), (i) => work(i + r, 20000 + i / 7 * 5000000)))) % 1000003));\n    print(\"ready\");\n    print(readStdinText());\n    return 0;\n}\n";
+    let bin = compile(src, "par_caller_sleeps");
+    let (want, one) = paused(&bin, 1);
+    let (out, threads) = paused(&bin, 8);
+    assert_eq!(out, want);
+    let (one, all): (u64, u64) = (one.iter().sum(), threads.iter().sum());
+    assert!(all * 2 < one * 3, "the caller did not sleep while it waited: {:?} ticks, {} on one thread", threads, one);
+}
+
+/// D768: the caller that sleeps is woken, by the last share and by a loop
+/// a task opens. 3000 loops of 8 tasks whose first is short (the caller
+/// sleeps at most of them), then 8 tasks, the caller's of 3 ms, whose 7
+/// last each open 40 loops of 16 tasks, 4 to 7 ms apart (the caller,
+/// asleep between two, is woken to take its part: 44 to 56 times, counted
+/// under strace): the output of one thread, and an end (a wake-up lost
+/// is a program that never ends).
+#[test]
+fn the_caller_that_sleeps_is_woken() {
+    let src = "function work(i: i64, n: i64): i64 {\n    return fold(iota(n), i, (a, x) => (a * 31 + x) % 1000003);\n}\n\nfunction inner(i: i64): i64 {\n    return fold(iota(40), 0, (a, r) => (a + work(i + r, 1000000 + i * 100000) + sum(parallel map(iota(16), (j) => work(i + j + r, 5000)))) % 1000003);\n}\n\nfunction part(i: i64): i64 {\n    if (i == 0) {\n        return work(i, 800000);\n    }\n    return inner(i);\n}\n\naction main(args: string[k]): i32 {\n    print(fold(iota(3000), 0, (a, r) => (a + sum(parallel map(iota(8), (i) => work(i + r, 100 + (i + 7) / 8 * 60000)))) % 1000003));\n    print(parallel map(iota(8), (i) => part(i)));\n    return 0;\n}\n";
+    let bin = compile(src, "par_caller_woken");
+    let want = run_bin_threads(&bin, &[], Some(1));
+    assert_eq!(want.code, 0, "{}", want.stderr);
+    for t in [2, 8, 16] {
+        let r = run_bin_threads(&bin, &[], Some(t));
+        assert_eq!((r.code, r.stdout.as_str()), (0, want.stdout.as_str()), "{} threads: {}", t, r.stderr);
+    }
+}
+
 /// D762: `parallel` marks the loops written in its expression, not those
 /// of the functions it calls: `parallel all(8)`, the loop of `all` written
 /// without the word, starts no thread; `all(8)` whose loop is written
