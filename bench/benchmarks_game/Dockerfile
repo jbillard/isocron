@@ -14,12 +14,14 @@ RUN echo "deb http://deb.debian.org/debian trixie-backports main" > /etc/apt/sou
 # khash.h of klib, for the C program of k-nucleotide (its `-IInclude`)
 RUN mkdir -p /opt/klib && curl -sSfL https://raw.githubusercontent.com/attractivechaos/klib/master/khash.h -o /opt/klib/khash.h \
     && sha256sum /opt/klib/khash.h
-# Rust, the version of their command lines; rayon fetched and built now, so
-# that the programs build offline
+# Rust, the version of their command lines; the dependencies fetched now, so
+# that the programs build offline, at the versions of rust/Cargo.lock (on
+# 2026-12-03 the newest getrandom asked for the edition 2024, which this
+# Cargo does not read: the image no longer built)
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:/usr/local/bin:/usr/bin:/bin
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.84.1 --no-modify-path
 COPY rust /opt/rust-bench
-RUN cd /opt/rust-bench && cargo fetch && chmod -R a+rwX /opt/rust-bench /opt/cargo
+RUN cd /opt/rust-bench && cargo fetch --locked && chmod -R a+rwX /opt/rust-bench /opt/cargo
 # the Go programs build in a module (none of them needs another one now)
 ENV GOMODCACHE=/opt/gomod
 COPY go /opt/go-bench

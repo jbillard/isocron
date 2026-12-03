@@ -19946,3 +19946,175 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
   on a second thread, for its stack; the `[0, 47, 25, ...]` of D768
   already showed it): it passed with the runtime before too, seen by
   running it with that runtime, and was replaced.
+  Measured at rest (2026-12-03, `machine.sh apply parallel`, 8 threads,
+  against the compiler of 0.10.1 built the same way; `target/ab769.txt`,
+  `target/regress-769-par.txt`): the six shapes of loops of the trial
+  (tasks of 100 us and of 1 ms of equal lengths, a gap of 200 us between
+  the loops, tasks of unequal lengths, one long task, loops opened by
+  tasks; 9 rounds alternated): the wall -0.5, +0.1, -0.2, +0.8 (its least
+  1892 ms against 1905), +0.3 and +0.1 %, the processor -0.9 to +0.1 %:
+  the spin of 1024 turns still ends the short loops, and what the sleep
+  saves shows where the tasks are unequal. `bench/regress.py`: the twelve
+  programs -3.2 to +0.3 %, the ray tracer on 8 threads -1.8 and -0.4 %; on
+  one thread it was flagged, +1.7 and +2.8 % (3 runs alternated, in the
+  mode of 8 threads), and not again with the processor of the measures
+  alone: -0.2 and +0.1 % (6652 to 6668 ms against 6646 to 6647, 9692 to
+  9719 against 9692 to 9724); over 8 places of its code
+  (`target/sweep769-rtiow.txt`, 3 runs alternated at each): -0.09 and
+  +0.08 %, standard error 0.05 for both, the same images. The machine code
+  of the ray tracer is the same in the two programs outside the functions
+  of the pool (787 lines of 53716), which one thread runs twice a render.
+  The server of `bench/http_servers` (6 rounds alternated, 2 and 4 cores,
+  1 to 1024 connections; `target/clean101.txt`): the throughput +0.1,
+  -0.2, -0.1, +0.2, -1.4 and -0.4 % of 0.10.1, the latencies of 50 %
+  within 0.6 %, of 99 % -2.5 to +2.0 %; the -1.4 % (4 cores, 16
+  connections) is one round of the six (722 thousand requests a second;
+  each of the three compilers has one of 705 to 716 thousand there, the
+  rounds 765 to 801 thousand otherwise; the medians 779 thousand against
+  784).
+
+- **D770 — What 0.10.0 left to measure, measured: `k-nucleotide` says
+  `parallel` for its counts; the frame the runtime keeps under the task of
+  a loop of one task found, its removal tried and refused (2026-12-03).**
+  The comparisons D762 left open, made at rest with the last compiler
+  before `parallel` (a99ee8d, on the programs of that commit, the others
+  on those of now), 0.10.1 and D769, the three built on the machine of the
+  measures.
+  The programs (`bench/regress.py`, `target/regress-101-par.txt` and
+  `regress-101.txt`, then `-par2` and `-prim2`): eleven of the twelve
+  programs within -0.9 and +0.4 % of the compiler before, the ray tracer
+  -0.3 to -0.8 % but for its first scene on one thread, -4.5 to -7.0 %,
+  the peaks of memory -5.0 to +2.3 %. `knucleotide` +79.7 % (586.7 to
+  1054.2 ms; +39.9 % where its 4 threads have fewer processors): its two
+  `countBy` are written in functions of the program (`frequencies`,
+  `occurrences`), whose loops D762 shares only where the function says so;
+  the 17 loops marked then were not these. Marked `parallel countBy`:
+  581.6 ms against 583.1 for the compiler before, 1096.4 against 1097.6 in
+  the other mode; by hand, 4 threads: 469 ms against 489, 790 without the
+  word; one thread 1357 to 1403 ms for the three; the same output. Flagged
+  and not again: `regexredux` +3.0 % (+0.2 % the second time, -3.2 % in
+  the comparison of D769), the ray tracer's last scene on 8 threads +2.2
+  then +3.5 % (5 runs): over 15 runs alternated the means 1406.4 ms
+  (before), 1395.3 (0.10.1) and 1406.6 (D769), the least 1361, 1363 and
+  1359, the most 1555, 1445 and 1475: one spread for the three, the
+  hardware threads beside those of the measure used by the rest of the
+  machine.
+  The server (`target/clean101.txt`, 6 rounds alternated, 2 and 4 cores, 1
+  to 1024 connections): 0.10.1 +0.7, +1.0, -0.3, +0.3, +0.7 and +3.0 % of
+  the throughput of the compiler before, the latencies of 50 % the same,
+  of 99 % -2.4 to +1.4 %, the processor the same (0.52, 2.02, 2.00, 2.02,
+  3.95 and 4.05 cores); with actions +0.1 and +0.4 %.
+  The ten programs in Docker (`results/benchmarks_game.md`). The image no
+  longer built: `cargo fetch` took `getrandom` 0.4.3, published since,
+  which asks for the edition 2024 that Cargo 1.84.1 does not read. The
+  versions the image of 2026-11-10 had fetched are now
+  `bench/benchmarks_game/rust/Cargo.lock`, read with `--locked`. The first
+  run of the chain measured with the image of 0.9.0, whose compiler does
+  not read `parallel` (the image not built, then the programs not built,
+  `expected ;, found sum`: the programs measured were those built by that
+  image before), stopped at its third program and thrown away. Measured
+  then with the compiler of 0.10.1 (its release build) and the programs of
+  this commit, 4 threads, the lowest of 12 runs: Isocron the fastest on
+  the 10, at 0.78, 0.67, 0.01, 0.49, 0.81, 0.97, 0.44, 0.11, 0.38 and 0.95
+  of the fastest other program (0.76, 0.67, 0.01, 0.49, 0.81, 0.98, 0.44,
+  0.11, 0.39 and 0.95 on 2026-11-23, D744); `binary-trees` 670 ms against
+  647 then, as the others on it (C +2.2 %, C++ +3.2 %, Go +3.3 %, Rust
+  +1.5 %; -0.2 and -0.4 % against the compiler before outside Docker);
+  `k-nucleotide` 571 ms (572).
+  The primitives on one thread, the compiler before against 0.10.1.
+  Flagged twice by `regress.py` (11 runs alternated, one place of the
+  code): `control match.area` +12.3 and +14.6 %, `json stringify` +3.6 and
+  +3.8 %, eight forms of `strings` (`startsWith.1`, `startsWith.8`,
+  `endsWith.2`, `indexOf.1`, `less`, `slice`, `padStart`, `bytes`) +4.1 to
+  +9.2 %, `sys normalize` +4.6 and +4.4 %; once: `sorts sort.i64`, `sys
+  env`, `sys isAbsolute`, `strings includes.3`, `unix mapShared`. Faster
+  both times: `http textResponse` -7.0 and -7.2 %, `sys join` -8.4 and
+  -8.0 %, `time format` -4.7 and -4.4 %, `json parse` -4.3 and -4.2 %.
+  The sweep of the places, wrong twice before it was right. A function of
+  6n steps before `main` (D743) moved nothing of what is measured here:
+  called once, it is made part of `main`, written after the lambdas and
+  the tasks of the program; `match.area` 0.919 to 0.952 ns at its 12 «
+  places » against 1.072 to 1.074, `indexOf.1` +7.1 % at the 12. Kept a
+  function of its own (recursive), it moves the code by 64 bytes at a
+  time, the functions being aligned on 64: the loop of `match.area` at the
+  same 28 bytes of its line of 64 at every place (44 for 0.10.1). What
+  moves it by 16 bytes is one more lambda of n steps given to `bench`, the
+  first of `main` (`target/prim770/mkprim4.py`): over 16 places the loop
+  at 12, 28, 44 and 60 of its line, in the program of 0.10.1 always 16
+  bytes after the one of the compiler before (the code before it 16 bytes
+  longer). Over these 16 places (9 runs alternated at each,
+  `target/sweep772-*.txt`): the eight forms of `strings` -1.25 to -0.12 %
+  (standard errors 0.5 to 1.5; `indexOf.1` -0.12 %): their flags were the
+  place of the code; `json stringify` +0.20 % (0.39); left: `match.area`
+  +2.9 % (by place +3.27, standard error 1.66; 1.037 to 1.067 ns, the old
+  0.919 to 1.075 by the place, the new 1.045 to 1.086), `sys normalize`
+  +1.08 % (0.20), `strings split.6` +0.83 % (0.38), `json decode` +1.47 %
+  (0.19), `strings lines.line` +0.41 % (0.13); `json parse` -2.64 %, `json
+  encode` -1.04 %.
+  The sweeps of D743 to D761 used that function, in programs of one form
+  each. Those of `trim`, built again with the compiler of D761: at every n
+  the function is part of `main` (3000 lines of assembly without it, 3367,
+  3611 and 4101 at n = 3, 5 and 9) and the functions before `main`, the
+  tasks and the lambda measured, keep their lengths (110, 41, 353 and 249
+  lines): the code they measured did not move; `main` did, and what
+  follows it (the kernels of the prelude, the runtime). Their other
+  dimension, the texts made before the data, moves the blocks as it says.
+  Their sums over « places of the code » are sums over the places of the
+  blocks alone: to be made again with the lambda (the forms of the goal of
+  D743: `textResponse`, `trim`, `time format`, `includes.3`,
+  `startsWith.8`, `padStart`, `sys join`, `ioError.message`, `json
+  stringify`).
+  `match.area`: a loop of 22 instructions over 4096 shapes, a branch on
+  the tag, five arrays read, nothing of the stack. Its machine code is the
+  same in the two programs, its data at the same addresses (read under
+  gdb), the instructions, the branches, the mispredictions (1.2 and 1.3 a
+  pass) and the lines brought into L1 the same; in a program of this form
+  alone, the loop at the same address, 1.043 against 1.092 ns: 848 loads
+  of a pass wait for L2 with the compiler before, 916 with 0.10.1
+  (`mem_load_retired.l1_miss`, 50000 passes). What differs under the task:
+  `isc_parallel_for_site`. Before D762 a loop of one task (every loop of
+  4096 elements or fewer made by blocks) was its frame undone and `jmp
+  *task`; D762 gave it the loop of the loops not shared, a `call` under a
+  frame of 5 registers: the task 48 bytes lower in the stack. Tried: the
+  call last again for one task (the loop for the others), in the compiler
+  of D769, against the compiler before, 0.10.1 and D769
+  (`target/sweep772-*.txt`, `sweep773-*.txt`): `match.area` 1.029 ns over
+  the 16 places against 1.037 for the compiler before (-0.8 %; by place
+  -0.42, standard error 2.23), -3.3 % of 0.10.1 (1.09); `split.6` -0.97 %
+  (0.14) and `sys isAbsolute` -1.4 % (0.29) of 0.10.1; `template` +0.94 %
+  (0.10), back where the compiler before had it (+0.15 %, 0.12; 0.10.1
+  -0.85 %); and `http textResponse` +7.3 % in `regress.py` (8.502 to 9.119
+  ns: the 9.10 of the compiler before; its -7 % of 0.10.1 was that frame):
+  in the program of its group 5.87 to 6.02 ns with the frame (0.10.1; D769
+  5.86 to 5.97) and 6.32 to 6.38 without, 5 runs alternated; in a program
+  of this form alone 8.442, 8.442 and 8.444 ns over 32 places (8 of the
+  code by 4 of the blocks, `target/sweep775-textresp.txt`), the task there
+  at another depth of the stack and fast either way. The programs with it:
+  within -1.6 and +0.5 % of 0.10.1, none flagged; flagged in the
+  primitives beside `textResponse`: five of the forms of `strings` above,
+  +3.0 to +4.8 % (-0.6 to -1.2 % over the 16 places), `unix mapShared`
+  +6.9 % (-5.7 % in 25 runs alternated). Refused: the same 48 bytes make
+  one loop faster and another slower; without the frame the fault is
+  moved, not removed, and the runtime stays as D762 made it. Why the place
+  of the frames above a loop changes it (for `match.area`, which reads no
+  stack, how many of its loads wait) was not found: the counters of the
+  aliases of 4 KiB, of the TLB and of the front end the same; the stack of
+  the task at 8 of its line of 64 bytes with the compiler before and at 24
+  with 0.10.1, whatever the frame of `main`, tried at 10 sizes. Open: the
+  place of the frame of a task fixed by the compiler whatever is under it
+  (to try first: its stack aligned on 64 bytes), both forms measured again
+  then; until then, against the compiler before 0.10.0, `match.area` is
+  +2.9 % over the 16 places (+14.6 % at the place `regress.py` measures)
+  and `textResponse` -7 %.
+  D769 against 0.10.1 over the same 16 places (`target/sweep773-*.txt`):
+  `json stringify` +1.67 % (0.19, 16 of 16 slower), `sys env` +1.50 %
+  (0.21), `sys normalize` -1.65 % (0.26), the 53 other forms under 0.3 %
+  or within twice their standard errors. D769 changes no code these forms
+  run on one thread: the functions of the pool are 448 bytes longer, the
+  functions of the runtime after them 384 or 448 bytes further (aligned on
+  64 bytes: the same place in their lines), the statics 448 and 512 bytes
+  further: places modulo 4096 alone change. `bench/regress.py` on the
+  primitives, 0.10.1 against D769 (`target/regress-769-prim.txt`): one
+  form flagged, `strings endsWith.2` +3.3 % (1.720 to 2.020 ns against
+  1.752 to 1.990), -1.15 % over the 16 places (by place -1.04, standard
+  error 1.07); `unix mapShared` -6.2 %.

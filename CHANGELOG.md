@@ -6,6 +6,14 @@
   threads to end their part, instead of spinning until they do: where the
   tasks are of unequal lengths, or the processors shared with other
   programs, it no longer uses a processor for nothing (D769).
+- The example `examples/benchmarks_game/knucleotide.isc` shares its counts
+  among the threads again: its two `countBy` are written in functions of
+  the program, which say `parallel` for their own loops; without the word
+  since 0.10.0 they ran on one thread (1054 ms against 587 before; 582 ms
+  now, 4 threads) (D770).
+- The image of the Benchmarks Game builds again: the versions of the
+  crates of the Rust programs are fixed by a `Cargo.lock` (the newest
+  `getrandom` asks for an edition that Cargo 1.84.1 does not read) (D770).
 
 ## 0.10.1 — 2026-12-02
 

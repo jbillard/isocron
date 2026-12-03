@@ -50,25 +50,25 @@ The fastest on the 10 programs of [The Computer Language Benchmarks
 Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/), against
 the fastest programs in C, C++, Rust and Go, all built and measured in the
 same Docker image on the same machine
-([protocol](bench/benchmarks_game/protocol.md)). n-body, behind C since
-0.8.0, is ahead again: the state of its loop kept in registers (DECISIONS
-D744).
+([protocol](bench/benchmarks_game/protocol.md)). Measured with the
+compiler of 0.10.1 (commit `cbcc760`), `k-nucleotide` as it is written
+since: its two counts say `parallel` (DECISIONS D770).
 
 <!-- results:begin -->
 
-**Isocron is the fastest on 10 of the 10 programs of the Benchmarks Game** (commit `45e606b`, DECISIONS D744; 4 threads, Intel Xeon E-2388G; [details](results/benchmarks_game.md), [floors](results/floors.md)).
+**Isocron is the fastest on 10 of the 10 programs of the Benchmarks Game** (commit `cbcc760`, DECISIONS D770; 4 threads, Intel Xeon E-2388G; [details](results/benchmarks_game.md), [floors](results/floors.md)).
 
 | | benchmark | Isocron | fastest other | Isocron / fastest | floor | Isocron / floor |
 | :-: | :-- | --: | :-- | :-: | --: | :-: |
-| 🟢 | binary-trees | 647 ms | Rust 850 ms | $\color{green}{\textbf{0.76}}$ | 328.6 ms | $\color{orange}{2.0}$ |
-| 🟢 | fannkuch-redux | 1650 ms | C 2466 ms | $\color{green}{\textbf{0.67}}$ | 805.7 ms | $\color{orange}{2.0}$ |
+| 🟢 | binary-trees | 670 ms | Rust 863 ms | $\color{green}{\textbf{0.78}}$ | 328.6 ms | $\color{orange}{2.0}$ |
+| 🟢 | fannkuch-redux | 1653 ms | C 2477 ms | $\color{green}{\textbf{0.67}}$ | 805.7 ms | $\color{orange}{2.1}$ |
 | 🟢 | fasta | 5 ms | Rust 755 ms | $\color{green}{\textbf{0.01}}$ | 2.3 ms | $\color{orange}{2.2}$ |
-| 🟢 | k-nucleotide | 572 ms | C++ 1165 ms | $\color{green}{\textbf{0.49}}$ | 272.5 ms | $\color{orange}{2.1}$ |
-| 🟢 | mandelbrot | 638 ms | C++ 783 ms | $\color{green}{\textbf{0.81}}$ | 436.3 ms | $\color{green}{1.5}$ |
-| 🟡 | n-body | 1902 ms | C 1944 ms | $\color{orange}{\textbf{0.98}}$ | 1316.6 ms | $\color{green}{1.4}$ |
-| 🟢 | pidigits | 302 ms | C 681 ms | $\color{green}{\textbf{0.44}}$ | 195.5 ms | $\color{orange}{1.5}$ |
-| 🟢 | regex-redux | 80 ms | Rust 757 ms | $\color{green}{\textbf{0.11}}$ | 29.4 ms | $\color{orange}{2.7}$ |
-| 🟢 | reverse-complement | 25 ms | Rust 64 ms | $\color{green}{\textbf{0.39}}$ | 14.2 ms | $\color{orange}{1.8}$ |
+| 🟢 | k-nucleotide | 571 ms | C++ 1177 ms | $\color{green}{\textbf{0.49}}$ | 272.5 ms | $\color{orange}{2.1}$ |
+| 🟢 | mandelbrot | 638 ms | C++ 786 ms | $\color{green}{\textbf{0.81}}$ | 436.3 ms | $\color{green}{1.5}$ |
+| 🟡 | n-body | 1886 ms | C 1945 ms | $\color{orange}{\textbf{0.97}}$ | 1316.6 ms | $\color{green}{1.4}$ |
+| 🟢 | pidigits | 303 ms | C 683 ms | $\color{green}{\textbf{0.44}}$ | 195.5 ms | $\color{orange}{1.5}$ |
+| 🟢 | regex-redux | 80 ms | Rust 753 ms | $\color{green}{\textbf{0.11}}$ | 29.4 ms | $\color{orange}{2.7}$ |
+| 🟢 | reverse-complement | 24 ms | Rust 64 ms | $\color{green}{\textbf{0.38}}$ | 14.2 ms | $\color{orange}{1.7}$ |
 | 🟡 | spectral-norm | 195 ms | Rust 205 ms | $\color{orange}{\textbf{0.95}}$ | 107.3 ms | $\color{orange}{1.8}$ |
 
 🟢 Isocron the fastest · 🟡 within 5 % of the fastest · 🔴 behind. Over the floor: $\color{green}{\text{up to 1.5}}$, $\color{orange}{\text{up to 3}}$, $\color{red}{\text{beyond}}$.

@@ -25,7 +25,7 @@ function name(c: i64, k: i64): string {
 }
 
 function frequencies(codes: i64[n], k: i64): string {
-    const counts = countBy(iota(n - k + 1), (i) => kmer(codes, i, k));
+    const counts = parallel countBy(iota(n - k + 1), (i) => kmer(codes, i, k));
     // by name (the order of the numbers), then by decreasing count, stably
     const sorted = sortBy(sortBy(counts.entries(), (e) => {
         const [c, m] = e;
@@ -46,7 +46,7 @@ function frequencies(codes: i64[n], k: i64): string {
 function occurrences(codes: i64[n], query: string): string {
     const q = map(bytes(query), code);
     const k = q.length;
-    const counts = countBy(iota(n - k + 1), (i) => kmer(codes, i, k));
+    const counts = parallel countBy(iota(n - k + 1), (i) => kmer(codes, i, k));
     return `${counts.get(kmer(q, 0, k)) ?? 0}\t${query}`;
 }
 
