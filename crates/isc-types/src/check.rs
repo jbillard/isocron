@@ -5085,16 +5085,70 @@ fn outline_large(fns: &[TFn], mut called: Vec<bool>, main: FnId) -> Vec<bool> {
             _ => false,
         }
     }
-    let n = fns.len();
-    let own: Vec<usize> = fns.iter().map(|f| nodes(&f.body)).collect();
-    let calls: Vec<Vec<FnId>> = fns
-        .iter()
-        .map(|f| {
+    // (D771) the closure given to `bench` is compiled as a function of its
+    // own, never part of the function it is written in: a unit apart, after
+    // the functions, held as a function called is (25 measures written in
+    // one `main` were its 4000 nodes together, none of them more than 300:
+    // one node more and the largest function inlined in one of them was
+    // called instead, `path.dirname` 6.9 ns to 11.7)
+    struct Unit {
+        own: usize,
+        calls: Vec<FnId>,
+    }
+    fn units(e: &TExpr, top: &mut Unit, apart: &mut Vec<Unit>) {
+        if let TExprKind::Call { callee: Callee::Prim(Prim::Bench), args, .. } = &e.kind {
+            top.own += 1;
+            units(&args[0], top, apart);
+            let mut u = Unit { own: 0, calls: Vec::new() };
+            units(&args[1], &mut u, apart);
+            apart.push(u);
+            return;
+        }
+        // no closure of `bench` in it: its nodes and its calls as before
+        let mut has = false;
+        fn holds_bench(e: &TExpr, has: &mut bool) {
+            if matches!(&e.kind, TExprKind::Call { callee: Callee::Prim(Prim::Bench), .. }) {
+                *has = true;
+            }
+            if !*has {
+                for_each_child(e, &mut |c| holds_bench(c, has));
+            }
+        }
+        holds_bench(e, &mut has);
+        if !has {
+            top.own += nodes(e);
             let mut v = Vec::new();
-            collect_calls(&f.body, &mut v);
-            v.into_iter().map(|(g, _)| g).collect()
-        })
-        .collect();
+            collect_calls(e, &mut v);
+            top.calls.extend(v.into_iter().map(|(g, _)| g));
+            return;
+        }
+        top.own += 1;
+        match &e.kind {
+            TExprKind::FnRef { id, .. } => top.calls.push(*id),
+            TExprKind::Call { callee: Callee::Fn { id, .. }, .. } => top.calls.push(*id),
+            _ => {}
+        }
+        for_each_child(e, &mut |c| units(c, top, apart));
+    }
+    let real = fns.len();
+    let mut own: Vec<usize> = Vec::with_capacity(real);
+    let mut calls: Vec<Vec<FnId>> = Vec::with_capacity(real);
+    let mut apart: Vec<Unit> = Vec::new();
+    for f in fns {
+        let mut top = Unit { own: 0, calls: Vec::new() };
+        let first = apart.len();
+        units(&f.body, &mut top, &mut apart);
+        // the units of this function: reached with it
+        top.calls.extend((first..apart.len()).map(|u| real + u));
+        own.push(top.own);
+        calls.push(top.calls);
+    }
+    for u in apart {
+        own.push(u.own);
+        calls.push(u.calls);
+    }
+    let n = own.len();
+    called.resize(n, true);
     // the functions that the program reaches
     let mut reached = vec![false; n];
     let mut todo = vec![main];
@@ -5107,7 +5161,7 @@ fn outline_large(fns: &[TFn], mut called: Vec<bool>, main: FnId) -> Vec<bool> {
     // of its call (D111), a panic of `parseI64` at the line of the program;
     // the prelude puts its rare paths in `@cold` functions instead
     let eligible: Vec<bool> = (0..n)
-        .map(|f| f != main && reached[f] && !fns[f].from_prelude && !fns[f].param_tys.iter().any(holds_fn) && !holds_fn(&fns[f].ret))
+        .map(|f| f < real && f != main && reached[f] && !fns[f].from_prelude && !fns[f].param_tys.iter().any(holds_fn) && !holds_fn(&fns[f].ret))
         .collect();
     loop {
         // the size of each function with what it inlines, from the leaves
@@ -5192,7 +5246,10 @@ fn outline_large(fns: &[TFn], mut called: Vec<bool>, main: FnId) -> Vec<bool> {
         }
         match pick {
             Some(f) => called[f] = true,
-            None => return called,
+            None => {
+                called.truncate(real);
+                return called;
+            }
         }
     }
 }

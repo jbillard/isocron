@@ -4926,7 +4926,16 @@ fn stamp() -> u64 {
 /// then be copied, or -1.
 #[no_mangle]
 pub unsafe extern "C" fn isc_parallel_for_site(n: i64, task: Task, ctx: *mut c_void, ctx_bytes: i64, _site: *const [AtomicU64; 4], mode: i32) {
-    if n == 1 || mode & 4 != 0 {
+    // one task (every loop of 4096 elements or fewer made by blocks): the
+    // call of the task is the last thing done, no frame of this function
+    // under it, as before D762 (D771: under the frame of the loop below,
+    // the task ran 48 bytes lower in the stack; a `match` over 4096 shapes
+    // +3.7 % over 32 places of its code and of its blocks, +14.6 % at one)
+    if n == 1 {
+        // SAFETY: the task with its context, its only `i` (P1)
+        return unsafe { task(ctx, 0) };
+    }
+    if mode & 4 != 0 {
         for i in 0..n {
             // SAFETY: the task with its context, each `i` once (P1)
             unsafe { task(ctx, i) };

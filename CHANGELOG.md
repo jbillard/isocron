@@ -11,6 +11,15 @@
   the program, which say `parallel` for their own loops; without the word
   since 0.10.0 they ran on one thread (1054 ms against 587 before; 582 ms
   now, 4 threads) (D770).
+- The task of a loop made of one task (a loop by blocks over 4096
+  elements or fewer) is called by the runtime without a frame of its own
+  under it, as before 0.10.0: a `match` over 4096 shapes 1.070 ns an
+  element to 1.043 over 32 places of its code and of its blocks (1.031
+  with the compiler of the reference of D743) (D771).
+- The closure given to `bench` is counted on its own by the limit of the
+  sizes of 0.10.1 (D765), as it is compiled: a `main` of many measures no
+  longer has the functions they measure called instead of inlined
+  (`path.dirname` 11.7 ns in such a program, 6.9 again) (D771).
 - The image of the Benchmarks Game builds again: the versions of the
   crates of the Rust programs are fixed by a `Cargo.lock` (the newest
   `getrandom` asks for an edition that Cargo 1.84.1 does not read) (D770).

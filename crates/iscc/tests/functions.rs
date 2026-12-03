@@ -1157,3 +1157,40 @@ fn functions_compiled_for_their_size_stay_under_the_limit() {
     let r = run_bin_threads(&bin, &["12345"], Some(1));
     assert_eq!((r.code, r.stdout.as_str()), (0, want.as_str()), "{}", r.stderr);
 }
+
+/// D771: the closure given to `bench` is compiled as a function of its own,
+/// so it is counted on its own by the limit of D336 and D765, not in the
+/// function it is written in. 16 measures written in one `main`, each of a
+/// function of 350 nodes: 5600 nodes together, none of the units above the
+/// limit; counted together, the largest functions were called instead of
+/// inlined, in the loops measured (25 measures of the module `sys` were
+/// the 4000 nodes of the limit: one node more and `path.dirname` took 11.7
+/// ns instead of 6.9). Every function is found inlined: its numbers are in
+/// no function of its own.
+#[test]
+fn closures_given_to_bench_are_counted_on_their_own() {
+    let mut src = String::new();
+    for k in 0..16 {
+        let terms: Vec<String> = (0..50).map(|t| format!("(x * {} + {}) % {}", t + 2, k * 7 + t, 7000000 + k * 100 + t)).collect();
+        src += &format!("function part{}(x: i64): i64 {{\n    return {};\n}}\n\n", k, terms.join(" + "));
+    }
+    src += "action main(args: string[k]): i32 {\n    const r = parseI64(args[0]);\n";
+    for k in 0..16 {
+        src += &format!("    const [a{k}, t{k}] = bench(1, () => sum(map(iota(64), (i) => part{k}(i + r))));\n", k = k);
+    }
+    let sums: Vec<String> = (0..16).map(|k| format!("a{}", k)).collect();
+    src += &format!("    print({});\n    return 0;\n}}\n", sums.join(" + "));
+    let want = interp_ok(&src, &["12345"]);
+    let bin = compile(&src, "fn_bench_units");
+    let ll = std::fs::read_to_string(bin.with_extension("ll")).unwrap();
+    let mut current = String::new();
+    for l in ll.lines() {
+        if l.starts_with("define") {
+            current = l.split('@').nth(1).unwrap_or("").split('(').next().unwrap_or("").to_string();
+        }
+        let own = l.split(|c: char| !c.is_ascii_digit()).any(|w| w.len() == 7 && w.starts_with("700"));
+        assert!(!(own && current.starts_with("isc_fn_")), "a function measured is called, not inlined: its numbers are in `{}`", current);
+    }
+    let r = run_bin_threads(&bin, &["12345"], Some(1));
+    assert_eq!((r.code, r.stdout.as_str()), (0, want.as_str()), "{}", r.stderr);
+}

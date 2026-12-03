@@ -20118,3 +20118,76 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
   form flagged, `strings endsWith.2` +3.3 % (1.720 to 2.020 ns against
   1.752 to 1.990), -1.15 % over the 16 places (by place -1.04, standard
   error 1.07); `unix mapShared` -6.2 %.
+
+- **D771 — The task of a loop of one task is called last by the runtime
+  again; the closure given to `bench` is counted on its own by the limit
+  of the sizes; point 6 of the goal of D743 swept again, not held for
+  three forms (2026-12-03).** Point 6 taken again with a sweep that moves
+  what it says (D770): the code by a lambda before the one measured, the
+  blocks by 0, 13, 100 and 1000 texts made before the data, in the whole
+  program of each group (`target/prim770/mkprim6.py`, `primsweep6.py`): 32
+  places, 5 runs alternated at each, b035583 against D769 and against the
+  compiler of this decision.
+  `bench/regress.py`, b035583 against D769 with the call last
+  (`target/regress-l769.txt`, 11 runs, then the primitives in 21): no
+  program slower (n-body -5.1 %, the ray tracer -0.2 to -4.6 %, the others
+  within 0.7 %); flagged both times: `http textResponse` +7.9 and +7.8 %,
+  `http text.1k` +3.6 and +3.4 %, `json stringify` +4.6 and +4.1 %,
+  `strings indexOf.1` +7.4 and +6.8 %, `strings trim` +4.4 and +4.8 %;
+  once: `strings includes.3`, `sorts sort.i64`, `sys ioError.message`;
+  `http_serve`: the checksums of one run of 21 differed, not again in 340
+  runs of each compiler (213 every time).
+  The frame of D770, decided the other way. Over the 32 places
+  (`target/sweep780-*.txt`): `match.area` +3.76 % with the frame (by place
+  +4.08, standard error 1.17, 23 of 32 slower), +1.12 % without (+1.39,
+  1.26); `textResponse` +0.62 % (0.25) with it and +0.37 % (0.26) without.
+  Its +7.8 % without the frame, at every one of 16 places of the code
+  alone (`sweep778`), is one state of its blocks: in the program of its
+  group 33 million aliases of 4 KiB against 9 million with the frame, 219
+  thousand loads redone for the order of memory against 86 thousand, 57 %
+  of them the load of the mark of a block of text when it is freed; with
+  texts made before the data that state is gone, for both. The frame costs
+  `match.area` at most places and gives `textResponse` its place of
+  `regress.py` alone: the task of a loop of one task is called last again,
+  as before D762 (the loop for the loops of several tasks not shared).
+  `bench/regress.py` D769 against it: the programs within -1.6 and +0.5 %,
+  none flagged; the primitives: `textResponse` +7.2 % (above) and `sorts
+  sort.i64` +5.1 % (its ranges 7.887 to 9.437 ns against 8.065 to 9.936;
+  -0.08 % over the 32 places).
+  The limit of the sizes (D765) and `bench`. In the sweep `sys dirname`
+  was +62 % at every place but those of the program as it is: 6.9 ns to
+  11.7 with 0.10.1 and D769, not with the compiler before 0.10.0. The 25
+  measures of the group are written in one `main`, 4000 nodes with what
+  they inline, the limit; one node more (the lambda of the sweep) and D765
+  had the largest function inlined in `main` called instead: a function of
+  `path`, in the loop measured. But the closure given to `bench` is
+  compiled as a function of its own, never part of the one it is written
+  in: it is now a unit apart for the limits (its nodes and what it inlines
+  counted for it, held as a function called is), and `main` counts what is
+  left. `dirname` -0.10 % (0.02) over the 32 places; a test
+  (`closures_given_to_bench_are_counted_on_their_own`: 16 measures of
+  functions of 350 nodes in one `main`; with the count before, a function
+  measured was called: the test fails). Open in D765 as it was: a function
+  over the limit has its largest function called instead wherever it is
+  inlined, a loop or not.
+  Left: slower than b035583 at the 32 places, with D769 as with this
+  compiler: `json stringify` +2.97 % (0.20, 32 of 32), `http text.1k`
+  +3.44 % (0.11, 32 of 32), `strings indexOf.1` +2.62 % (by place +2.78,
+  0.96, 20 of 32); under 1 %: `http exchange.small` +1.00 % (31 of 32),
+  `sys cwd` +0.94 %, `http get.small` and `request.post` +0.7 %, `sys
+  readText.4k` +0.65 %, `strings lines.line` +0.48 %, `sys listDir.66`
+  +0.43 %. Not slower: the forms of the goal of D743 (`startsWith.8` +0.07
+  %, `padStart` +0.17 %, `trim` +0.50 % (1.03), `includes.3` -0.16 %, `sys
+  join` -3.65 %, `ioError.message` -0.35 %), `sys env` -6.1 %, `normalize`
+  -1.9 %. Each of the three, in a program of its own, runs no more
+  instructions than with b035583 and no slower (`stringify` 3751 million
+  instructions against 3764, `indexOf` 457.0 against 457.2, 3.38 ns for
+  both; `template`, +3.5 % at the 16 places of the code and equal over the
+  32: 1521.9 million for four compilers): not their code; a state that the
+  whole program makes before them, which neither the places of the code
+  nor the texts before the data move. `stringify` 30 times longer in its
+  program: 105.3 ns against 104.5 with the processor free to change its
+  frequency, the loads that miss L1 the same, 17 % more stores that cross
+  a line and that miss the first TLB. Not found further (to try: the order
+  in which the blocks freed by the forms before come back). Point 6 is not
+  held for these three; the 8 points of the goal are not all true.
