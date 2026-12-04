@@ -21217,3 +21217,77 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
     D743: held by the letter of bench/regress.py (no form flagged at its
     3 % is slower over its places, D774), not held by its sweeps for
     these forms. Reported to the author before any push.
+
+- D777: the forms of `http` and `net` slower in the bench looked for a
+  third time (the check of the goal of D743 refused D776: a form slower
+  over its places is removed, not reported). 2 h 30 more; where the time
+  goes is found, what puts it there is not; nothing is changed.
+  - The gap is real and steady, not a state of the program. The program
+    of the bench as it is and with the rounds of the two forms read
+    apart, 12 orders of the functions each, the four binaries of an order
+    alternated in one session (`famsw.py`): `get.small` +0.44 % (0.21)
+    and +0.64 % (0.24), `request.post` +0.72 % (0.33) and +0.62 % (0.21),
+    `exchange.small` +0.72 % (0.25) and +0.13 % (0.23). The same at each
+    part of the 200 rounds (`http_chunks.isc`, 12 orders: the first round
+    -1.35 %, the 3 after +0.85 %, the 16 after +0.79 %, the others
+    +0.62 % for `get.small`; +0.73, +0.75, +0.99 and +1.02 % for
+    `request.post`), at 4200 rounds (+0.29 % (0.14) and +0.57 % (0.23), 4
+    orders), after 20, 200 or 2000 rounds of the other forms, with 0, 100
+    or 1000 texts made first in one binary. Two sessions of the same
+    binaries differ by up to 1 % for 10 pairs: the short trials of D776
+    could not tell it. `perf stat` on the program adds 3.5 us a round at
+    its switches and hid it: counted on the whole CPU instead.
+  - The kernel is not in it. Over 12 orders, a round in the state of the
+    bench (`httpctxsw.py`): the instructions of the kernel -2 (80) and
+    -14 (46), its cycles -188 (330) and -16 (286); the server asleep as
+    often (1198.0 and 1198.3 times for 600 connections, no perf); no page
+    fault in the rounds; no page walked for data.
+  - It is the cycles of the program: +432 (155) and +288 (209), then
+    +163 (186) and +612 (121) in a second series, for 253 and 149
+    instructions fewer; 7 in 10 of its cycles are cycles where its front
+    end delivers nothing (the code of the program fetched again after
+    each call of the system: 1400 to 1570 misses of the first level of
+    code a round, 640 to 760 of the second), and those are +176 (80) and
+    +377 (79) with the new compiler; the stalls on the tags of the cache
+    of code +91 (38) and +51 (37), the misses of the second level +20
+    (13) and +54 (16). Not the branches (26 and 22 fewer, as many
+    redirected at decode), not a blend of vectors of two widths, not an
+    assist (0 with both). Loads that wait for a store at the same place of
+    another page of 4 KiB: +19 (34) and +57 (22) in the program, +37 (10)
+    in the kernel for `request.post`.
+  - Not more code run: the lines of 64 bytes of code that one round runs
+    (callgrind with the count of each instruction, the programs for AVX2,
+    `cglines.py`): 642 and 653 for `get.small`, 726 and 734 for
+    `request.post`, 513 and 487 for `exchange.small`.
+  - The vectors of 512 bits. The same programs built for AVX2 by both
+    compilers (12 orders, one session, `isasw.py`): `get.small` +0.13 %
+    (0.25), `request.post` +0.23 % (0.23), `exchange.small` -0.13 %
+    (0.18), for +0.67 % (0.26), +0.31 % (0.20) and +0.63 % (0.22) with
+    the vectors of 512 bits. The function of the client holds 195
+    instructions on registers of 512 bits with every compiler up to D752,
+    847 with D754 and 1091 from D755 on (the text of the program 1.055 to
+    1.277 MB at D754): the exact `reduce` of 32 to 256 elements made
+    where it is (the test of the bytes of a name of a header, 20
+    comparisons of 64 bytes, three times in the function, in tasks
+    before). None of them runs in a round (a breakpoint on each of the
+    697 and 1415 groups of such instructions, `zmmhits.py`: no hit in the
+    rounds). Two compilers of trial without those blocks in the function
+    (`REDUCE_HERE` 0, and the block never made: 211 instructions on
+    registers of 512 bits in it): `get.small` +0.54 % (0.19),
+    `request.post` +0.43 % (0.29), `exchange.small` +0.89 % (0.21) over
+    12 orders, as the compiler of the commit in the same session (+0.32,
+    +0.57 and +0.71 %). Not those blocks.
+  - `header`, a pure function +0.89 % (0.26, 11 of 12 orders): 385.955
+    and 385.946 instructions a call, 76.5 and 77.5 cycles; the loads that
+    wait for a store at the same place of another page 2.09 and 2.47 a
+    call: the place of its blocks, the same code.
+  - Not done: the instructions of the programs with vectors of 512 bits
+    traced by Intel PT (their decoding did not end in 10 minutes).
+  - What stands. `get.small`, `request.post` and `exchange.small` are
+    0.3 to 1.0 % slower with every measure that averages the orders of
+    the functions; the time is in the program, waiting for its own code
+    after each call of the system, with fewer instructions and as many
+    lines of code; it is there with the vectors of 512 bits and not with
+    those of 256; it came with D754 or near it and is not its blocks made
+    in place. What in the code of the program costs those fetches is not
+    found. Point 6 of the goal of D743 is not held for these forms.
