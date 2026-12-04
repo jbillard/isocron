@@ -2,3 +2,5 @@
 [line 1, column 4: $[0]: a comma or a closing bracket expected, line 1, column 5: $[1]: an integer expected (i64)]
 [line 1, column 7: $[0]: a comma or a closing bracket expected]
 80002
+{"a\"b":1,"c":[true,{"t\tu\\":"v\n"}],"":null,"plain key":{"x":"y","é":-2.5}}
+true

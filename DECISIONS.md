@@ -20485,3 +20485,227 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
   point `strings indexOf.1` (+2.74 %, 1.15: the same code at the same two
   times, the places of its task not shared alike by the sweep). The 8
   points of the goal are not all true: not pushed.
+
+- **D773 — A member of an object written in one text by `json.stringify`
+  (it is faster than with b035583 at every place); the forms flagged
+  against b035583 judged at places their code shares alike: none slower;
+  the points 1 to 5 of the goal of D743 measured with the compiler of this
+  decision: held, but the latency of 50 % at 16 connections on 2 cores, 35
+  against 33 us, which is the order of D758 (2026-12-04).** D772 ended on
+  point 6 not held for `json stringify` (+0.5 to +1.2 % over the places)
+  and, by its letter, for `strings indexOf.1`; the points 1 to 5 were
+  those of the compiler of D771.
+  - `json.stringify`. A member of an object was `quote(k) + ":" + v`: the
+    text of the key between its quotes, then the member's. Now `member(k,
+    v)` (crates/isc-types/src/std/json.isc): a key with nothing to escape
+    (no byte under 32, no quote, no backslash: counted over its bytes as
+    `quote` counts them) is written with its quotes, the colon and the
+    value in one text; another key as before (`escapeFrom`). `stringify`
+    alone in a program (`target/prim770/var`), an object of 4 members:
+    99.5 ns with the library; the same function written in the program
+    98.78; its brackets and its members by templates 100.14 (no gain: the
+    text of the key still made); the plain key tested and written in the
+    template of its member 93.87; the same in a function, `member`, 93.82:
+    kept; a value that is a plain text written in its member too 100.09:
+    refused. The outputs: an object with keys `a"b`, `c`, a tab and a
+    backslash, an empty one, a plain one, nested, printed the same by the
+    compiler before, by this one and by the interpreter, read again and
+    written the same (test `json_decoded_into_types_and_encoded`,
+    data/std_json_strings.isc).
+    b035583 against this decision, the group `json` (5 runs alternated at
+    each place): 16 orders of the functions (`bench/regress.py --places
+    16`, `target/regress-793-json-places.txt`): `stringify` 148.40 to
+    142.59 ns, -3.91 % (standard error 0.24, 0 of 16 slower); `parse`
+    -7.66 %, `decode` -12.83 %, `encode` -2.55 % (0.28), `message` -1.34 %
+    (0.47), `quote.escaped` -0.25 % (0.16); `quote.plain` +2.25 % (0.18, 16
+    of 16: 4.778 to 4.886 ns). The 16 places of the runtime
+    (`target/sweep793-json.txt`): `stringify` 150.31 to 147.66 ns, -1.76 %
+    (0.18, 0 of 16); `quote.plain` -2.41 % (0.16, 0 of 16: 4.892 to 4.774);
+    `encode` +0.47 % (0.30), `message` +0.94 % (0.58), `quote.escaped`
+    +0.23 % (0.38). At its place (`bench/regress.py`): no longer among the
+    forms moved by 3 % (+4.3 % before).
+  - `quote.plain` slower at every order of the functions and faster at
+    every place of the runtime: its two times (4.78 and 4.89 ns) are the
+    place of its task (2689 bytes, the same 562 instructions for both
+    compilers), at 48 of its line of 64 bytes in the program of the bench
+    built by b035583, at 32 by this compiler; an order of the functions
+    does not move it, a lambda last in `main` moves both.
+  - Places shared alike (`target/prim770/phasesweep.py`). The lambda first
+    in `main` of the sweeps since D771 moves the tasks of a program by 16
+    bytes or more, not by the same steps for two compilers: over its 8
+    places the task of `indexOf.1` (735 bytes, the same code) was at 16 or
+    48 of its line 5 times for b035583 and 3 for the other (D772: +2.74
+    %). Now the programs of 64 such lambdas are built by both compilers,
+    the place of a task read in each (`nm`), and pairs made of one program
+    of each with that task at the same place, as many pairs at each of 0,
+    16, 32 and 48; the pairs run alternated, 5 rounds, 0, 13, 100 or 1000
+    texts made before the data by the pair.
+    `strings`, the task of `indexOf.1`, 12 pairs
+    (`target/sweep793-strings.txt`): `indexOf.1` -0.38 % (0.44), `trim`
+    +1.11 % (1.97), `slice` -1.99 %, `padStart` -2.12 %; `includes.3` +1.09
+    % (0.50, 8 of 12): flagged. 32 pairs, 8 at each place
+    (`target/sweep794-strings.txt`): `includes.3` -0.74 % (0.37, 12 of 32
+    slower: not reproduced), `indexOf.1` -0.20 % (0.27, 8 of 32), `trim`
+    +0.20 % (0.99; by pair +0.34 %, 17 of 32), `slice` -1.98 % (0.80),
+    `padStart` -1.40 % (0.73), `replaceAll.1` -12.17 %; `lines.line` +0.36
+    % (0.15, 24 of 32), below.
+    `json`, the task of `quote.plain`, 32 pairs
+    (`target/sweep794-json.txt`): `quote.plain` -0.31 % (0.12, 11 of 32),
+    `stringify` 151.18 to 147.25 ns, -2.60 % (0.23, 1 of 32), `parse`
+    -8.46 %, `decode` -14.24 %, `encode` +0.02 % (0.24), `message` -0.16 %
+    (0.34), `quote.escaped` -1.70 % (0.48): none slower.
+    The code of the program of `strings` by both compilers, function by
+    function (the constants of the lines of the source and the hashed
+    names of the runtime aside): of its 41 lambdas, tasks and functions of
+    the prelude, 33 the same instructions; different: `main` (8473 and
+    8427), the task of `replaceAll.1` (1100 and 1328), `fixedRest`, four
+    functions of the allocator (`kCarve`, `kFreeText`, `kRefill`,
+    `kRefillText`), one function more. The task of `includes.3` (252
+    instructions), the function that searches (298, at the same address)
+    and the task of `indexOf.1` the same, the lines they read at the same
+    addresses.
+  - `http`, 24 places of its lambdas, of its functions and of its blocks
+    (`build8.sh`, `primsweep8.py`, `target/sweep794-http.txt`), b035583
+    against the compiler of the commit:
+    `textResponse` 8.474 against 8.476 ns, +0.02 % (0.35, 8 of 24 slower);
+    `text.1k` +0.06 % (0.14), `parseUrl` -0.82 %, `serve.pipelined` -9.18
+    %, `serve.action.pipelined` -9.38 %.
+  - `bench/regress.py` against b035583 (`target/regress-l774.txt`): the
+    programs -5.1 % (nbody) to +0.8 % (countwords 167.0 to 168.3 ms;
+    mandelbrot 1247.2 to 1253.2, +0.5 %), rtiow -4.5 to +0.6 %, the peaks
+    -10.1 to +0.3 %; no form of `json`, `net` or `unix` slower by 3 %.
+    Flagged: `http textResponse` +7.7 %, `strings indexOf.1` +7.3 %, `trim`
+    +4.9 %, `includes.3`, `slice` and `padStart` +3.1 % each. `strings`
+    again, 21 runs (`target/regress-794-strings.txt`): `indexOf.1` +7.5 %
+    and `trim` +5.6 % only. Each of the six over the places above:
+    `textResponse` +0.02 % (0.35), `indexOf.1` -0.20 % (0.27), `trim` +0.20
+    % (0.99), `includes.3` -0.74 % (0.37), `slice` -1.98 % (0.80),
+    `padStart` -1.40 % (0.73): none slower. Point 6 held.
+  - Under 1 %, seen by the sweeps only, never flagged at their place:
+    - `strings lines.line`: +0.36 % (0.15) over the 32 pairs, +0.14 %
+      (0.10) over the 12, +0.44 % (0.14) over 16 orders of the functions
+      and +0.19 % (0.11) over 24 places in D772 (7.11 to 7.14 ns a line).
+      `lines` alone in a program (`target/prim770/lines`): 380907
+      instructions a call with b035583, 380899 with this compiler (900
+      calls), the same faults of pages; its loops at the same places of a
+      line of 64 bytes in `isc_lines_view` (7 bytes fewer in its parallel
+      path, the parameter of the job removed by D769, taken back by the
+      alignment before them); its array and its text at the same
+      addresses in both programs; under the counters
+      (7 runs alternated of 2000 calls) 186.34 against 186.18 million
+      cycles (-0.09 %), the same instructions (-0.01 %), 788 against 793
+      thousand branches missed; by its clock, 21 runs alternated, 7.042
+      against 7.067 ns a line by the medians and -0.25 % (0.37) by the
+      run. Not slower alone; in the program of `strings` a few tenths of
+      a percent at every sweep, its cause not found.
+    - `http exchange.small` +0.90 % (0.19, 20 of 24 places), `get.small`
+      +0.60 % (0.18), `request.post` +0.51 % (0.18) (D772: +0.93, +0.43 and
+      +0.36 %). `strace` of the program at 200 and 400 rounds: the same
+      calls a round for both compilers (6.60 `close`, 0.40 `fcntl`; 10.86
+      and 10.92 `read`); once in the program, with this compiler: one
+      `clone`, one `eventfd2`, one `prlimit64`, one `mmap`, `mprotect` and
+      `munmap`, two `close`: the thread of D759 at its first listener
+      (D772, `net server.roundtrip.64`), in the 1.35 ms of `exchange.small`
+      (200 exchanges of 6.7 us). Not removed (D772: to try, the table
+      grown by the first thread before it starts another).
+  - The compiler of the commit (`l775`: the number of this decision in a
+    comment of json.isc, and the test) builds the same files as the one
+    measured before it (`l774`): 13 programs of 13 byte for byte (the
+    groups `strings`, `http`, `json`, `net`, `unix`, `control`, `arrays`,
+    `maps`, `io`, `sys`, `sorts`, `http_serve` and the server of
+    bench/http_servers); `l774` builds the same files as the compiler of
+    D772 for 9 groups of 9 without `json`.
+  - The points 1 to 5 of the goal with `l774` (Docker, `measure.sh`,
+    nothing beside wrk, 8 rounds alternated with 0.9.0 a pure function
+    then an action, no round with the siblings of the server's cores
+    busy; `target/points774/`):
+    - memory, from 16 to 1024 connections: 98 bytes a connection on 2
+      cores, 244 and 317 with 4 threads on them (2 rounds), 309 on 4
+      cores: held (400);
+    - requests a second (the mean of the first 6 rounds): +1.0 % (2
+      cores, 1 connection, an action) to +18.1 % (4 cores, 16
+      connections) in the 24 cases: held;
+    - latency of 99 % (median of 8 rounds): 0.0 to -71.1 % (4 cores: 422
+      against 1461 us at 256 connections, 1.75 against 2.11 ms at 1024; 4
+      threads on 2 cores 7.46, 8.27 and 9.15 ms against 7.50, 8.31 and
+      9.38) in 23 cases; given an action with 4 threads on 2 cores at 16
+      connections +27.1 %, 7.57 against 5.96 ms: below;
+    - latency of 50 %: 0.0 to -35.7 % in 23 cases; given an action at 16
+      connections on 2 cores +6.1 %, 35 against 33 us: below;
+    - against nginx at 16 connections on 2 cores, 6 rounds alternated:
+      the latency of 99 % 63.5 us (60 to 66), given an action 57 (49 to
+      65), nginx 69 (69 to 75): held;
+    - the cores: the time on a CPU of the threads of the server a request
+      (`schedstat`, the 8 rounds paired) lower in the 24 cases, -4.3 %
+      (2 cores, 16 connections: standard error 1.2) to -12.9 %; at one
+      connection 0.515 to 0.518 cores against 0.539 to 0.550 for 1.3 to
+      2.3 % more requests: held.
+  - The two latencies flagged, measured again alone (`re774.sh`,
+    `re774c.sh`: 8 rounds alternated a pure function, 8 then 24 given an
+    action; the connections of each loop read once a round in
+    /proc/PID/fdinfo of its set of `epoll`).
+    - 99 % with 4 threads on 2 cores at 16 connections: 7.53 against 8.11
+      ms (a pure function, -7.2 %), 7.46 against 8.00 (-6.8 %), then by 8
+      rounds 7.48 against 7.66, 7.54 against 8.78, 7.44 against 7.57;
+      over the 24 rounds 7.51 against 7.80 ms (-3.7 %). The rounds of
+      0.9.0 4.01 to 10.74 ms, its 16 connections 0 to 9 a loop by the
+      hash of their addresses (`SO_REUSEPORT`); this server 4 a loop
+      (D739), 7.09 to 7.78 ms (one round 6.20). The median of 8 rounds of
+      0.9.0 in the series above was 5.96 ms: one of its 6 medians here,
+      the 5 others 7.57 to 8.78. Not reproduced: held.
+    - 50 % at 16 connections on 2 cores: 35 against 33 us a pure
+      function (+6.1 %), 35 against 33 given an action, then by 8 rounds
+      35 against 34 (+2.9 %), 32.5 (+7.7 %) and 33.5 (+4.5 %); over the 40
+      rounds 35 against 33. Reproduced. Over those 40 rounds, 0.9.0 then
+      this server: 414755 and 436543 requests a second (the mean latency,
+      16 connections over them, 38.6 and 36.7 us); the latency of 50 % 33
+      and 35 us, of 75 % 46 and 37, of 90 % 58 and 40, of 99 % 79 and 61.
+      0.9.0 by the split of its connections: 8 and 8 (13 rounds) 29 us
+      for 50 %, 49 for 75 %, 77 for 99 %; 7 and 9 (12 rounds) 33, 46 and
+      74; 6 and 10 (8) 34, 38 and 79; 5 and 11 (6) 36, 41 and 84.5. This
+      server 8 and 8 at each round: 34 to 36 us for 50 %, 52 to 65 for 99
+      %.
+      The cause is D758, by which point 4 holds: 0.9.0 answers first
+      again the connections it has just answered (its connections watched
+      level-triggered keep their place in the queue of the set), half of
+      its requests in 29 to 33 us and the others in 46 to 80; this server
+      answers each in the order of its request, all in the time of a turn
+      of its 8 connections. The mean is set by the requests a second (16
+      connections over them); a latency of 50 % under the mean is the
+      other half of the requests answered later.
+      The order of 0.9.0 put back in this server (its connections
+      level-triggered, `CONN_EVENTS` without `EPOLLET`:
+      `target/turn/iscc_lt`, not kept), 16 connections on 2 cores, a pure
+      function, 8 rounds alternated of 0.9.0, this server, that variant
+      and nginx (`target/relt.txt`): 414112, 437599, 434579 and 361953
+      requests a second; the latency of 50 % 32.5, 35, 27.5 and 42 us; of
+      75 % 47, 37.5, 48 and 43; of 90 % 58.5, 40, 53 and 45; of 99 % 76,
+      60.5, 74 and 70 (the variant 62 to 78 us, above the median of nginx
+      at 6 rounds of 8; this server 56 to 63, below at each). With the
+      order of 0.9.0 the latency of 50 % is 15 % under 0.9.0's and point 4
+      is lost; with the order of D758 point 4 holds and the latency of 50
+      % is -1.4 to +7.7 % against 0.9.0's by the series of 8 rounds (the 8
+      series of this decision: -1.4, +6.1, +6.1, +6.1, +2.9, +7.7, +4.5 and
+      +7.7 %, 5 of them above 5 %). Both hold only with more requests a
+      second: over the 48 rounds of this server here, 34 us in the 7
+      rounds above 443.5 thousand requests a second, 35 in the 38 from 427
+      to 444 thousand (437 thousand the mean: 1.5 % short for 34 us
+      against 0.9.0's 33; and 0.9.0's rounds of 8 and 8 connections are at
+      29).
+      Blocked: at this case the points 3 and 4 ask for opposite orders;
+      point 3 not held there (its 47 other cases held), reported before
+      any push. Not done: an order between the two (some connections
+      answered before their turn to lower the median): the requests of
+      the others answered later for a number.
+  - D772 corrected: it ended on point 6 not held for `json stringify` and,
+    by its letter, for `strings indexOf.1`. `stringify` is faster than
+    with b035583 at every sweep since `member`; `indexOf.1` is the same
+    code at the same two times, as fast with both compilers once each has
+    the same places (-0.20 %, 0.27, 32 pairs). Point 6 held.
+  - The goal of D743 after this decision. Held with its compiler: the
+    points 1, 2, 4, 5 and 6; point 3 in 47 of its 48 cases. Not held: the
+    latency of 50 % at 16 connections on 2 cores (35 against 33 us),
+    blocked by point 4 (above). The tests of `json` (stdlib.rs) green
+    before the commit; results/http_servers.md measured again with this
+    compiler. Not pushed: a point not held, reported to the author before
+    any push.

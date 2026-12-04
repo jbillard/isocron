@@ -19,5 +19,18 @@ action main(args: string[k]): i32 {
         Ok(j) => print(json.stringify(j).length),
         Err(e) => print(json.message(e)),
     };
+    // the members of an object (D773): keys with nothing to escape, with a
+    // quote, with a tab and a backslash, an empty one; written, read again
+    // and written the same
+    const keys = "{\"a\\\"b\": 1, \"c\": [true, {\"t\\tu\\\\\": \"v\\n\"}], \"\": null, \"plain key\": {\"x\": \"y\", \"\\u00e9\": -2.5}}";
+    const written = match (json.parse(keys)) {
+        Ok(j) => json.stringify(j),
+        Err(e) => json.message(e),
+    };
+    print(written);
+    print(match (json.parse(written)) {
+        Ok(j) => json.stringify(j) == written,
+        Err(e) => false,
+    });
     return 0;
 }

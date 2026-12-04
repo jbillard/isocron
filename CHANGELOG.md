@@ -39,6 +39,12 @@
   --shuffle-sections=.text*=7` puts the functions of the program and of
   the runtime in another order, to measure a program at several places of
   its code (`bench/regress.py --places`) (D772).
+- `json.stringify` writes each member of an object in one text when its
+  key has nothing to escape (it made the text of the key between its
+  quotes, then the member's): an object of 4 members 99.5 ns to 93.8; the
+  document of `bench/primitives/json.isc` 2.6 % faster than with the
+  compiler of the reference of D743 over 32 places of its code (it was 0.5
+  to 1.2 % slower since 0.10.0) (D773).
 
 ## 0.10.1 — 2026-12-02
 

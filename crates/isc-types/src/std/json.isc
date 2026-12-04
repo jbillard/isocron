@@ -395,8 +395,20 @@ export function stringify(j: Json): string {
         Num(x) => numberText(x),
         Str(s) => quote(s),
         Arr(xs) => "[" + join(map(xs, stringify), ",") + "]",
-        Obj(ks, vs) => "{" + join(map(iota(ks.length), (i) => quote(ks[i]) + ":" + stringify(vs[i])), ",") + "}",
+        Obj(ks, vs) => "{" + join(map(iota(ks.length), (i) => member(ks[i], stringify(vs[i]))), ",") + "}",
     };
+}
+
+// a member of an object: its key between quotes, a colon, its value `v`
+// as text. One text made when the key has nothing to escape (D773:
+// `quote(k) + ":" + v` made the text of the key, then the member's: an
+// object of 4 members 99.5 ns to 93.8)
+function member(k: string, v: string): string {
+    const b = bytes(k);
+    if (count(b, (c) => c < 32u8 || c == 34u8 || c == 92u8) == 0) {
+        return `"${k}":${v}`;
+    }
+    return escapeFrom(k, b, 0, "\"") + ":" + v;
 }
 
 // ----- decoding into a type of the program (D336) ---------------------
