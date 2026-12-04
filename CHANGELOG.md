@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- An exact `reduce` of 256 elements or fewer (a sum, a count, a maximum of
+  a short array or text) calls the task of its block itself, its result
+  written at once where it is used: its vector code is no longer copied
+  into each function that holds such a `reduce` (since 0.10.0), where a
+  short text never ran it. `http.header` as fast as in 0.9.1 again (it was
+  1.0 % slower over 12 orders of the functions), a request of the client
+  of `http` 0.2 to 1.4 % shorter (`get.small` 0.4 and 0.65 % over 12
+  orders and over 16 places of its stack, `request.post` 0.2 and 1.4 %)
+  (D779).
+
 ## 0.10.2 — 2026-12-04
 
 - The thread that calls a shared loop sleeps while it waits for the other

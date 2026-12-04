@@ -12364,27 +12364,20 @@ impl<'p> Gen<'p> {
                 Ok(())
             })?;
         } else {
-            // a short block (at most REDUCE_HERE elements): computed here,
-            // the same block as task 0 would, without the task, its
-            // context, its padded result on the heap and its dispatch (D754:
-            // the count of the bytes of each head of a request of `serve`,
-            // 40 bytes, gave the loop of a server a task of one block at
-            // each request; a block of 4096 here, 18.7 % slower than in its
-            // task, `json.message` over 4096 errors)
-            let lone = self.label();
-            let lmany = self.label();
+            // a short block (at most REDUCE_HERE elements): its task called
+            // here, at once, its result written in `parts` itself: no padded
+            // result on the heap, no dispatch (D754: the count of the bytes
+            // of each head of a request of `serve`, 40 bytes, gave the loop
+            // of a server a task of one block at each request; a block of
+            // 4096 made in place, 18.7 % slower than in its task,
+            // `json.message` over 4096 errors). The block stays in its task,
+            // not in this function (D779: made in place, the vectors of the
+            // blocks of the reduces of a function were code of that function
+            // that a short text never runs; the client of `http` 0.3 to 0.5 %
+            // slower over 12 orders of its functions, its code fetched again
+            // after each call of the system).
+            let short = self.ins(format!("icmp sle i64 {}, {}", n, REDUCE_HERE));
             let lend = self.label();
-            // (not in a function whose tail calls to others reuse its frame:
-            // the vectors of the block aligned on its stack would realign
-            // it, and a frame realigned is not given to the callee, D754)
-            let limit = if self.frame_given() { 0 } else { REDUCE_HERE };
-            let short = self.ins(format!("icmp sle i64 {}, {}", n, limit));
-            self.cbr(&short, &lone, &lmany);
-            self.block(&lone);
-            let r = self.reduce_block(&src, "0", &n, l, &zv, &t, w)?;
-            self.store_elem(&parts, &c0, "0", &t, &r, 1);
-            self.br(&lend);
-            self.block(&lmany);
             // the first level in parallel: block j is computed by task j and
             // stored in parts[j], so the result is the same for any number of
             // threads (SPEC section 10)
@@ -12398,7 +12391,9 @@ impl<'p> Gen<'p> {
             // DECISIONS D81).
             let min_leaf = leaves(&t).iter().map(|(_, ty)| esize(ty)).min().unwrap_or(8).max(1);
             let cell = (128 / min_leaf).max(1);
-            let few = self.ins(format!("icmp sle i64 {}, {}", c0, PAD_BLOCKS));
+            let few_blocks = self.ins(format!("icmp sle i64 {}, {}", c0, PAD_BLOCKS));
+            let long = self.ins(format!("xor i1 {}, true", short));
+            let few = self.ins(format!("and i1 {}, {}", few_blocks, long));
             let stride = self.ins(format!("select i1 {}, i64 {}, i64 1", few, cell));
             let cdst = self.ins(format!("mul i64 {}, {}", c0, stride));
             let pd = self.alloca("ptr");
@@ -12435,6 +12430,13 @@ impl<'p> Gen<'p> {
                 g.store_elem(&extra[0].r, &extra[1].r, &jj, &t, &r, 1);
                 Ok(())
             })?;
+            let lone = self.label();
+            let lmany = self.label();
+            self.cbr(&short, &lone, &lmany);
+            self.block(&lone);
+            self.emit(format!("call void {}(ptr {}, i64 0)", task, ctx));
+            self.br(&lend);
+            self.block(&lmany);
             self.par_for(written_parallel(e), 0, &c0, &task, &ctx, &ctx_bytes);
             let lcopy = self.label();
             let ldone = self.label();

@@ -756,3 +756,43 @@ fn parallel_is_a_word_before_an_expression_only() {
     let e = format!("{:?}", iscc::frontend("t.isc", named).err());
     assert!(e.contains("`parallel` cannot name a function"), "{}", e);
 }
+
+/// D779: an exact `reduce` of at most 256 elements calls the task of its
+/// one block itself, its result written where the blocks of a longer one
+/// are gathered: no result on the heap, no pool; and its block is the
+/// code of that task, not of the function that holds the `reduce`.
+/// Reduces of 0 to 5000 elements (sums, a count of bytes, a maximum), the
+/// interpreter's results on 1 and 4 threads; the call in the LLVM.
+#[test]
+fn short_reduces_call_their_tasks() {
+    let src = "function total(n: i64): i64 {
+    const xs = map(iota(n), (i) => i * 3 + 1);
+    return sum(xs);
+}
+
+function spaces(n: i64): i64 {
+    const b = map(iota(n), (i) => u8(i % 7 == 0 ? 32 : 97 + i % 26));
+    return sum(map(b, (x) => x == 32u8 ? 1 : 0));
+}
+
+function highest(n: i64): i64 {
+    const xs = map(iota(n), (i) => (i * 7919) % 1009);
+    return reduce(xs, (a, x) => a > x ? a : x, 0);
+}
+
+action main(args: string[k]): i32 {
+    const sizes = [0, 1, 2, 31, 32, 63, 64, 65, 128, 255, 256, 257, 300, 4096, 4097, 5000];
+    print(join(map(sizes, (n) => `${n} ${total(n)} ${spaces(n)} ${highest(n)}`), \"\\n\"));
+    return 0;
+}
+";
+    let bin = compile(src, "short_reduces");
+    let ll = std::fs::read_to_string(bin.with_extension("ll")).unwrap();
+    let called = ll.lines().any(|l| l.trim_start().starts_with("call void @isc_task_") && l.trim_end().ends_with(", i64 0)"));
+    assert!(called, "a short reduce does not call its task");
+    let want = interp_ok(src, &[]);
+    for t in [1, 4] {
+        let r = run_bin_threads(&bin, &[], Some(t));
+        assert_eq!((r.code, r.stdout.as_str()), (0, want.as_str()), "T={}: {}", t, r.stderr);
+    }
+}

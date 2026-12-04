@@ -21357,3 +21357,88 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
     memory 89 to 366 bytes a connection. The forms above are as they are
     in 0.10.0 and 0.10.1 (D754 is in 0.10.0): the release makes none of
     them slower.
+
+- D779: a short exact `reduce` calls the task of its block itself. D754
+  made the block of an exact `reduce` of 32 to 256 elements where the
+  `reduce` is, in the function that holds it: the server of `http` lost
+  the task of one block, its context, its padded result on the heap and
+  its dispatch at each request. D778 traced to it half or more of what
+  the forms of the client of `http` lost at D754: the vectors of those
+  blocks (the test of the bytes of a name of a header: 20 comparisons of
+  64 bytes, three times in the function of the client, 195 instructions
+  on registers of 512 bits to 1091) were code of the function that a
+  short text never runs, among the code it runs after each call of the
+  system.
+  - Now (crates/isc-codegen/src/emit.rs): one path. A `reduce` of at most
+    `REDUCE_HERE` elements has its task as a longer one, its result
+    written in `parts` itself (no padded result on the heap, no copy, no
+    free) and the task called here (`call void @isc_task_N(ptr ctx, i64
+    0)`), not given to the pool; the block is the code of the task, once,
+    for the short and the long. A function whose tail calls give it frame
+    has the same (D754 kept the task of the pool there: the vectors of a
+    block in its frame realigned it; they are in the task now).
+  - The same results: sums, a count of bytes and a maximum over 0 to 20000
+    elements the same lines as the compiler of the commit, on 1, 4 and 8
+    threads; test `short_reduces_call_their_tasks` (0 to 5000 elements,
+    the interpreter's results on 1 and 4 threads, the call in the LLVM).
+  - Measured, 12 orders of the functions, 10 runs each, one session,
+    against b035583 (`varsw.py`; `l779` the compiler of the commit, `x2`
+    the block never made in place, `w1` this change): `header` +1.03 %
+    (0.19), +1.69 % (0.37) and +0.13 % (0.16); `get.small` +0.81 % (0.24),
+    +0.65 % (0.23) and +0.42 % (0.19); `request.post` +0.48 % (0.19),
+    +0.34 % (0.23) and +0.31 % (0.17); `serve.pipelined` -10.20 %, -9.69 %
+    and -10.67 %; `serve.action.pipelined` -10.89 %, -10.03 % and
+    -10.42 %; `text.1k` -1.34 %, -1.60 % and -0.34 %; `exchange.small`
+    +0.74 % (0.20), +1.02 % (0.26) and +0.87 % (0.17): not its matter
+    (D762). Over 16 places of the stack (`http_deep.isc`): `get.small`
+    +1.27 % (0.18) with the compiler of the commit and +0.62 % (0.11) now,
+    `request.post` +1.70 % (0.16) and +0.31 % (0.15), `header` -0.13 % and
+    +0.04 %, `exchange.small` +0.31 % (0.12) and +0.60 % (0.15).
+  - The server, 6 rounds alternated with 0.9.0 and the compiler of the
+    commit: 16 connections on 2 cores 433.7 thousand requests a second
+    for 425.5 (+10.7 % against 0.9.0 for +8.6 %), the latency of 50 % 34.0
+    us for 34.5, of 99 % 62.5 for 63.0; given an action 438.5 for 430.5
+    (+9.8 % for +7.8 %), 34.0 us for 34.5, 60.5 for 62.0; 1 connection
+    +4.1 % for +4.6 %; 16 connections on 4 cores +18.3 % for +21.4 %
+    (17.5 us for 17.0, 31.5 for 30.0).
+  - Before it, where retiring the block made in place stops being enough
+    (D778 found it enough at D754 and not with the compiler of the
+    commit): the commits D760, D762, 0.10.1 and D772 each without it
+    (`mkcomp3.sh`), one session of 8 runs an order: `get.small` +0.08,
+    +0.35, +0.10 and +0.23 % (0.14 to 0.19), `request.post` +0.23, +0.40,
+    +0.38 and +0.38 % (0.10 to 0.15), the compiler of the commit without
+    it +0.16 % (0.14) and +0.22 % (0.09) for +0.45 % (0.15) and +0.72 %
+    (0.05) with it: enough there too (the session of D778 that said
+    otherwise had standard errors of 0.2; two sessions of the same
+    binaries differ by 0.3 to 0.5 %).
+  - `exchange.small`: -0.65 % at D760 and +0.35 % at D762 with the block
+    made in place retired at both: the step of D762 is not this. The
+    same code a round before and after D762 (callgrind, the programs for
+    AVX2: 7550 and 7544 instructions, 472 and 483 lines of code, the
+    same functions): its place. Left as it is.
+  - The other primitives, the compiler of the commit against this change
+    (bench/regress.py, one place): 4 flagged, `strings trim` +4.0 %,
+    `replaceAll.1` +3.1 %, `time format` +3.4 %, `unix mapShared` +5.2 %
+    (its ranges overlapping); `json quote.plain` -3.3 %. The benches of
+    `time` and `strings` run the same instructions a round with both
+    (15593873 and 15593852; 6995070 and 6995101, `perf stat` at two
+    counts of rounds): places of their code. Over 8 orders of the
+    functions against b035583 (`--places 8`): `time format` +2.27 %
+    (1.35) for +0.76 % (0.97) with the compiler of the commit,
+    `mapShared` -0.67 % (0.77), `replaceAll.1` -12.5 %.
+  - Found on the way, not of this change: over those 8 orders `strings
+    indexOf.1` is +7.33 % (0.22, 8 of 8) with the compiler of the commit
+    and +7.63 % (0.17, 8 of 8) with this one, `trim` +6.92 % (1.16) and
+    +9.23 % (0.71), `time toInstant` +0.71 % and +0.94 % (0.28),
+    `formatIso` +0.65 % and +0.46 %. D773 had judged `indexOf.1` and
+    `trim` not slower (-0.20 % and +0.20 %) over places paired by the
+    offset of their task; the orders the linker shuffles say slower at
+    every one. The two sweeps disagree: D773's reading does not stand
+    until they are reconciled. Point 6 of the goal of D743 is open for
+    them too.
+  - The goal of D743 after this decision. Point 6: `header` not slower
+    (+0.13 % (0.16) over 12 orders, +0.04 % over 16 places of the stack);
+    `get.small` and `request.post` half of their gap or more removed
+    (+0.42 and +0.31 % over 12 orders, +0.62 and +0.31 % over 16 places
+    of the stack), not all; `exchange.small` (D762, its place),
+    `indexOf.1` and `trim` (above), `server.roundtrip.64` (D776) open.
