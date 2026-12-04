@@ -21291,3 +21291,69 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
     those of 256; it came with D754 or near it and is not its blocks made
     in place. What in the code of the program costs those fetches is not
     found. Point 6 of the goal of D743 is not held for these forms.
+
+- D778: where the forms of `http` slower since D754 come from, by a
+  bisection that has the power for it, and the release 0.10.2. The check
+  of the goal refused D777 again; the author asked whether a release
+  that corrects had been published (none since 0.10.1) and set the goal
+  "clean".
+  - The method. A compiler of any commit that gives the words of
+    `ISC_LINK_ARGS` to its linker (`mkcomp.sh COMMIT NAME`: the 6 lines of
+    D772 put in its `iscc`, built in a worktree), and the bench of `http`
+    built by each compiler at 12 orders of its functions, the binaries of
+    an order alternated 8 times in one session (`varsw.py`): standard
+    errors of 0.1 to 0.3 % where one build of each compiler (D776) gave
+    0.3 to 0.6 and its own place.
+  - The commit. Before D754 (272411a) against b035583: `get.small`
+    -0.14 % (0.14), `request.post` -0.12 % (0.11), `exchange.small`
+    +0.08 % (0.10), `header` -0.06 % (0.20). At D754 (1559dcf): +0.41 %
+    (0.24), +0.71 % (0.21), -0.59 % (0.25), +1.27 % (0.23); `text.1k`
+    +2.24 % (0.06, removed by D772). After it (D755, D760, D762, 0.10.1,
+    D772, D774): `get.small` +0.83, +0.84, +0.65, +1.13, +0.71 and
+    +0.78 %, `request.post` +0.60, +0.45, +0.46, +0.77, +0.35 and
+    +0.53 %, the same since D754; `exchange.small` -0.69 and -0.66 % up
+    to D760, then +0.77 % (0.30) at D762 and +0.92, +0.61 and +0.52 %
+    after: another step, at D762.
+  - The file of D754. Its commit with one file as before it:
+    `emit.rs` (the compiler) `get.small` -0.03 % (0.16), `request.post`
+    +0.18 % (0.15), `serve.pipelined` -2.1 % for -9.1; the core of the
+    runtime `text.1k` +0.03 % (the test of UTF-8, as D772 found) and
+    the two forms as with D754; the runtime, the two forms as with D754;
+    `http.isc` the two forms as with D754, `header` +0.51 % (0.40).
+  - The part of the compiler. D754 without its `reduce` made in place
+    (the block never made): `get.small` +0.07 % (0.14), `request.post`
+    +0.15 % (0.12), `header` +0.46 % (0.20), `serve.pipelined` -8.1 %;
+    without its filters by masks: +0.35 % (0.22), +0.70 % (0.18), +0.40 %
+    (0.20), -8.5 %; without both: +0.05, +0.20, +0.60 %, -7.7 %. In a
+    second session, D754 without its `reduce` in place +0.29 % (0.18)
+    and +0.44 % (0.17) for +0.67 % (0.18) and +0.97 % (0.14) with it.
+    The `reduce` in place is half or more of the step of D754 for the
+    two forms, and 1 % of the server's gain there.
+  - Not enough with the compiler of the commit (`l779`): the same change
+    in it (`x2`), one session of 10 runs an order: `get.small` +0.46 %
+    (0.19) for +0.66 % (0.25), `request.post` +0.73 % (0.23) for +0.54 %
+    (0.12), `exchange.small` +0.71 % (0.24) for +0.65 % (0.16), `header`
+    +1.57 % (0.46) for +1.05 % (0.23), `serve.pipelined` -9.7 % for
+    -10.3 %. Nor without the filters by masks (+0.57, +0.65 and +0.95 %),
+    nor with the test of UTF-8 of b035583 (+0.80, +0.75 and +0.36 %).
+  - Over 24 places with 12 states of the heap (0 to 3000 texts made
+    first): `request.post` +0.84 % (0.21), `exchange.small` +1.11 %
+    (0.35), `message` +1.09 % (0.36), `get.small` +0.31 % (0.37),
+    `header` +0.58 % (0.34): not the place of the blocks alone.
+  - What stands. Two steps, each from a decision that moved the code of
+    loops into the functions that call them: D754 (a short exact `reduce`
+    made in place: `get.small`, `request.post`, `header`) and D762 (the
+    loops without `parallel`: `exchange.small`), 0.5 to 1.4 % on forms
+    whose round is a few calls of the system, where the program waits
+    for its code after each (D777). Both gave the server its speed (D754:
+    9 % of a request of the bench of the primitives). To undo one in the
+    compiler of the commit does not bring the forms back: no correction
+    is made here. The next step, when asked: the block of a short
+    `reduce` and of a loop without `parallel` kept in a function of its
+    own, called directly (no task of the pool, no context on the heap),
+    measured on the server first.
+  - Released as 0.10.2: D769 to D774, measured in full with the compiler
+    of the commit (D775): the server above 0.9.0 at every point, its
+    memory 89 to 366 bytes a connection. The forms above are as they are
+    in 0.10.0 and 0.10.1 (D754 is in 0.10.0): the release makes none of
+    them slower.

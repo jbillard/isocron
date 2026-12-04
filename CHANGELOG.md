@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.10.2 — 2026-12-04
+
 - The thread that calls a shared loop sleeps while it waits for the other
   threads to end their part, instead of spinning until they do: where the
   tasks are of unequal lengths, or the processors shared with other
