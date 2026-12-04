@@ -21151,3 +21151,69 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
     goal keeps, D774); `setTimeout` the place of its stack (+0.01 % over
     37 places, D774). Points 7 and 8: this entry, the page of the
     results; the suite on this commit before its push.
+
+- D776: `get.small`, `request.post` and `server.roundtrip.64` looked for
+  again after D775 (the check of the goal of D743 refused its end: a form
+  slower over its places is to be removed, not reported). 1 h 40 of
+  trials, counters first; the cause is not found and nothing is changed.
+  Each trial (target/prim770/netiso; b035583 against `l779`):
+  - The decision at which it appears: `http_deep.isc` built by 13
+    compilers from D736 to D773, 6 places of the stack, 8 pairs each
+    (`bisect_http.sh`), `get.small` and `request.post` against b035583:
+    D736 +0.20 % (0.16) and +0.68 % (0.30); D744 -0.11 and +0.37; 0.9.1
+    -0.57 and -0.52; D754 +0.38 and +0.06; D755 +0.56 and +0.70; D758
+    -0.25 and -0.82 (a run disturbed); D759 +0.44 and +0.44; D760 +0.85
+    and +1.30; D762 +0.32 and +0.20; D765 +0.43 and +0.48; D767 +1.04 and
+    +1.13; D772 +0.13 and +0.26; D773 +0.53 and +0.21 (D774: +0.79 and
+    +1.32, D775). No step at any decision: each build its own gap, +0.30
+    and +0.35 % over the 13.
+  - The counters of one round in the state of the bench (`http_ctx.isc`:
+    the program of the bench, the rounds of the two forms read apart;
+    perf stat at 200 and 4200 rounds of one of them, `httpctx.py`): the
+    instructions of the program -254 and -150 a round, of the kernel
+    +374 (374) and +173 (257); 1.00 switch and no page fault a round
+    with both; the misses of the first level of data in the program
+    -2.8 (2.0) and +10.8 (1.7), of the second +3.2 (1.8) and +3.6 (1.6),
+    of the translations of the code +3.5 (1.1) and +3.5 (1.2), of the
+    last level the same; no blend of vectors of two widths, no assist,
+    the same licence of frequency. The time in that program, 3 sessions:
+    +277 ns (158), -275 (95) and -75 (150) for `get.small`, +276 (122),
+    +41 (93) and +170 (237) for `request.post`: not slower there.
+  - The same blocks: the addresses of the buffers given to the kernel
+    (`strace -e raw=read,sendto`) follow the same pattern with both (one
+    buffer read and one request for the 200 rounds of `request.post`, 6
+    and 7 buffers for `get.small`, at the same places in their pages).
+    The memory of the two programs the same (5488 and 5480 KiB, one huge
+    page in the same mapping, 21 mappings).
+  - The same code on the path: `bytes_read`, `take_session`,
+    `close_socket` and `again` of the runtime unchanged since b035583,
+    the client of http.isc unchanged, the functions that free a value
+    the same number of instructions (368, 90, 84).
+  - Not the session: the 24 places of D774 measured in 4 sessions, each
+    with its own server: `get.small` +0.62, +0.52, +0.36 and +0.88 %
+    (standard errors 0.13 to 0.19), `request.post` +0.50, +0.53, +0.49
+    and +0.69 %, `exchange.small` +0.66, +0.78, +0.79 and +0.92 %;
+    `get.64k` -0.03 to -0.37 %; `message` +0.66 to +1.32 % (0.37 to
+    0.46) on those 24 builds, for -0.17 % (0.08) in `http_deep.isc` and
+    the same instructions (D775).
+  - `server.roundtrip.64` is not a cost paid once (D774 corrected: the
+    page first touched in the measure is +0.27 % of 200 rounds, not the
+    whole): the bench of `net` at 2000 rounds over 8 orders of the
+    functions (`bench/regress.py --places 8 --rounds 2000`) +1.07 %
+    (0.27, 7 of 8); with it `setTimeout` +0.69 % (0.27), `lookup` +1.00 %
+    (0.32), `listen.close` +0.90 % (0.43); `server.conn` -2.47 %. In the
+    program of the bench with the rounds of each form read apart
+    (`net_ctx.isc`, one binary a compiler, 14 pairs, 2000 rounds): alone
+    -1.14 % (0.43), after all the forms before it at 200 rounds -0.33 %
+    (0.54), after each of them alone -0.58 to +0.56 %: not slower there.
+  - What stands. The forms whose round is the kernel's (a connection or
+    an exchange of a small message, a server's round, `setTimeout`) are
+    0.5 to 1.1 % slower in the programs of the bench at the orders the
+    linker gives them, and not in the same programs with their rounds
+    read apart nor alone; they run fewer instructions, the same calls
+    with the same arguments on the same buffers, and no miss counted
+    weighs a tenth of the gap; no decision since D736 brings it. Not
+    removed: there is nothing found to correct. Point 6 of the goal of
+    D743: held by the letter of bench/regress.py (no form flagged at its
+    3 % is slower over its places, D774), not held by its sweeps for
+    these forms. Reported to the author before any push.
