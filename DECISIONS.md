@@ -21036,3 +21036,118 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
     short: the two hours of the points 1 to 5 were not run a second time
     on the final compiler, and a gap under the threshold of the bench
     now gets 20 to 30 minutes, then a fix or its numbers.
+
+- D775: the points 1 to 5 of the goal of D743 measured in full with the
+  compiler of the commit of D774 (`l779`), and what D774 left "not looked
+  for" looked at. D774 had the points in full with the compiler before
+  its last change and 3 rounds with the final one; the commit was pushed
+  on that. The same chain here (fin771.sh, the machine at rest, 10:35 to
+  12:12; target/points779/):
+  1. the memory from 16 to 1024 connections: 89 bytes a connection on 2
+     cores with 2 threads (1100 to 1188 KiB), 366 and 362 with 4 threads
+     (two measures), 366 on 4 cores (limit 400);
+  2. the requests a second against 0.9.0, mean of 6 rounds alternated:
+     +2.8 to +28.0 % in the 24 cases (a pure function and an action; +2.8
+     to +5.5 % at 1 connection);
+  3. the latency of 50 %, median of 8 rounds: -35.7 to +3.0 % (16
+     connections on 2 cores: 34 us against 33 given a pure function, 34
+     against 34 given an action; the limit +5 %); of 99 %: -42.1 to
+     +0.0 % (17 us with both at 1 connection on 4 cores given an action);
+  4. the latency of 99 % at 16 connections on 2 cores, 6 rounds
+     alternated with nginx: 59.5 us (58 54 62 62 61 58), 57.5 given an
+     action (58 60 58 49 55 57), nginx 68 (68 68 68 67 68 74);
+  5. the time on a CPU a request against 0.9.0: -7.2 to -16.1 % in the
+     24 cases (4 cases flagged by the cores busy, 3.92 against 3.60 at 16
+     connections on 4 cores: 15 to 28 % more requests there).
+  - The two sessions side by side (the morning with `l778`, this one with
+    `l779`, 8 rounds each against 0.9.0): 0.9.0 itself -5.6 to +1.1 %
+    from one to the other by case; the new compiler over 0.9.0 the same
+    within 3.4 points either way (2:2:1024 given an action +15.0 then
+    +11.6 %, 4:4:1024 given a pure function +16.8 then +19.7 %).
+  - The action at 16 connections on 2 cores, where the 3 rounds of D774
+    gave the final compiler 1.6 % under `l778` ("not looked for"): over
+    0.9.0 +9.18 % (standard error 0.83) in these 8 rounds, +7.61 % (0.50)
+    for `l778` in its 8. The two compilers alternated there directly,
+    8 rounds, as the measure in full runs them: 442.9 thousand requests a
+    second for `l778`, 443.4 for `l779`, +0.12 % by round (standard error
+    0.83; the rounds -3.8 to +3.9 %), the latency of 50 % 34 us with
+    both, of 99 % 58.5 with both; with the connections split evenly as
+    in the check of D774 (`SPLIT=1`), 8 rounds: -0.58 % (0.58; -2.4 to
+    +1.9 % by round), 34 us with both, 57.5 and 59. The 1.6 % of D774
+    were 3 rounds of a case whose rounds move by 4 %: noise.
+  - The 4 forms of `http` that D774 reported 0.6 to 1.2 % slower over 24
+    places, "not looked further". Counters first (the method the
+    author asked for on this day), 40 minutes in all.
+    - Each alone in its program (the form at all its rounds, the others
+      one: target/prim770/netiso, `mkiso_http.py`), built by b035583 and
+      by `l779`, under `perf stat` at two counts of rounds, 12 pairs
+      (`httpctr.py`). The instructions of the program a round: `message`
+      359352 and 359341; `exchange.small` 6410 and 6158 (-3.9 %);
+      `get.small` 8168 and 7915 (-3.1 %); `request.post` 8809 and 8660
+      (-1.7 %). The kernel: 38070 and 38097, 157234 and 157491, 157787
+      and 157823 (the ticks of the clock in them). The calls of the
+      system of the three, the same in number, in order and in arguments
+      (`strace -f`: `socket`, `connect`, `sendto`, `read` of 65536,
+      `close`; over the whole program at 20 rounds only the 5 calls of
+      the table of descriptors at its start and 6 `read` more).
+    - `message`: the same instructions; alone 6.29 ns against 6.24
+      (-0.79 %, 0.24); in the program of the bench called under K frames
+      (`http_deep.isc`: the place of the stack moved, every form at its
+      200 rounds, 16 values of K, 8 pairs each, `abk_http.py`) -0.17 %
+      (0.08, 3 of 16 slower). Its +1.16 % (0.42) of D774 over the 24
+      places: not found again. Not slower.
+    - `exchange.small`: alone +0.34 % (0.66) at 4000 rounds; over the 16
+      places of the stack +0.32 % (0.15, 12 of 16), over 8 of them
+      +0.35 % (0.14) and -0.26 % (0.15) in the two runs below, -0.31 %
+      (0.44) at 2000 rounds. 250 instructions fewer a round, no call
+      more: within its noise.
+    - `get.small` and `request.post` (a connection, a request, its
+      response, the close, against the server of C of the bench on
+      another CPU): slower in the program of the bench at every place
+      tried, +0.63 and +0.74 % (0.12) over the 24 places of D774, +0.79 %
+      (0.13, 15 of 16) and +1.32 % (0.13, 16 of 16) over the 16 places of
+      the stack: 340 and 560 ns of rounds of 42.5 us. `get.64k`, the same
+      calls with a response of 64 KiB, -0.18 % (0.09) there.
+      - Not a cost paid once: at 2000 rounds +1.11 % (0.30) and +1.45 %
+        (0.28) (4 places).
+      - Not the table of descriptors grown at the start: the new program
+        under a limit of 64 descriptors (its table left at 64) +1.16 %
+        (0.17) and +1.49 % (0.19) against b035583; b035583 started with
+        a descriptor 4000 open (a table of 4096) still faster, +0.59 %
+        (0.18) and +1.20 % (0.18) for the new one (8 places each).
+      - Not in their own code as far as it can be seen: alone, the
+        server on the other CPUs as in the bench, 12 pairs of 2000
+        rounds (`httpcs.py`): +0.29 % (0.20) and +0.01 % (0.22), the
+        client 139 ns (66) and 270 ns (107) less on its CPU a round, the
+        server asleep as often (2.000 times a round with both); alone
+        with the server on the same CPU +0.73 % (0.26) and +0.09 %
+        (0.24); over 100 thousand rounds there (`httprec.py`, 6 pairs)
+        the cycles of the program 12057 a round and 11879 for
+        `get.small` (-237, 136), 13009 and 13616 for `request.post`
+        (+445, 152), of the kernel -504 (190) and +527 (174): the sign
+        changes from one form to the other. By symbol (7800 to 9200
+        samples of the cycles of the program): no function new, none
+        that costs more in both.
+      - Not one form before them: 5 programs that keep at their rounds
+        nothing else, the rounds of the server, the pure functions, the
+        exchanges, `get.64k` (`httpset[A-E]`, 10 pairs each): +0.88,
+        -0.47, +0.13, +1.67 and +0.35 % for `get.small`, +0.75, +0.31,
+        -0.82, +0.26 and -0.44 % for `request.post`.
+      What is left: two forms whose round is 9 parts in 10 the kernel
+      and another process, fewer instructions of the program, the same
+      calls, 0.6 to 1.5 % slower in the program of the bench and from
+      -0.8 to +1.7 % in the others built from it. The cause is not found.
+      Under the threshold of the bench (3 %): bench/regress.py does not
+      flag them. Reported as measured, not as explained.
+  - results/http_servers.md: its tables and its text measured with the
+    compiler of the commit (the tables one run a point, as before).
+  - The goal of D743 after this decision. The points 1 to 5: held,
+    measured in full with the compiler of the commit. Point 6: no form
+    that bench/regress.py flags is slower over its places (D774). Under
+    its threshold: `message` and `exchange.small` not slower; `get.small`
+    and `request.post` +0.6 to +1.5 % in the program of the bench, the
+    cause not found (above); `server.roundtrip.64` +0.82 % over 8 orders
+    (one page first touched in the 200 rounds measured: the memory the
+    goal keeps, D774); `setTimeout` the place of its stack (+0.01 % over
+    37 places, D774). Points 7 and 8: this entry, the page of the
+    results; the suite on this commit before its push.
