@@ -427,6 +427,108 @@ fn server_answers_many_connections_at_once() {
     }
 }
 
+/// D774: a turn whose arrivals are each whole requests, their connections
+/// kept, is answered from the arrivals themselves; any other turn as
+/// before. 12 connections, the server stopped while they write: a whole
+/// request on each (answered from the arrivals); then on one two requests
+/// at once, on one half a head, on one a request that closes its
+/// connection, on the others a whole request (one turn, not answered from
+/// the arrivals: a head cut, a connection that closes); the end of the head
+/// cut; then a whole request on each connection left. The 36 answers, each
+/// its connection's, in order, the connection closed after its answer, then
+/// the end of the server: a pure function (on 1 and 4 threads) and an
+/// action.
+#[test]
+fn server_answers_whole_requests_from_their_arrivals() {
+    use std::io::{BufRead, BufReader, Read};
+    let bin = compile(include_str!("data/std_http_many.isc"), "std_http_whole");
+    for (mode, threads) in [("pure", "1"), ("pure", "4"), ("action", "1")] {
+        let mut child = std::process::Command::new(&bin)
+            .args(["36", mode])
+            .env("ISC_THREADS", threads)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        out.read_line(&mut line).unwrap();
+        let port: u16 = line.trim().parse().unwrap_or_else(|_| panic!("{}: no port: {:?}", mode, line));
+        let pid = child.id().to_string();
+        let signal = |s: &str| assert!(std::process::Command::new("kill").args([s, &pid]).status().unwrap().success());
+        let mut conns: Vec<BufReader<std::net::TcpStream>> = (0..12)
+            .map(|_| {
+                let s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+                s.set_read_timeout(Some(std::time::Duration::from_secs(60))).unwrap();
+                BufReader::new(s)
+            })
+            .collect();
+        let who = |c: usize| format!("{} on {} threads, connection {}", mode, threads, c);
+        // a whole request on each
+        signal("-STOP");
+        for (c, s) in conns.iter_mut().enumerate() {
+            write!(s.get_mut(), "GET /w?{} HTTP/1.1\r\nHost: t\r\n\r\n", c).unwrap();
+        }
+        signal("-CONT");
+        for (c, s) in conns.iter_mut().enumerate() {
+            let a = read_response(s);
+            assert_eq!((a.0, a.2), (200, format!("/w {}", c).into_bytes()), "{}", who(c));
+        }
+        // a turn of every kind
+        signal("-STOP");
+        for (c, s) in conns.iter_mut().enumerate() {
+            match c {
+                0 => write!(s.get_mut(), "GET /p?0 HTTP/1.1\r\nHost: t\r\n\r\nGET /q?0 HTTP/1.1\r\nHost: t\r\n\r\n").unwrap(),
+                2 => write!(s.get_mut(), "GET /cut?2 HTTP/1.1\r\nHo").unwrap(),
+                3 => write!(s.get_mut(), "GET /last?3 HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n").unwrap(),
+                _ => write!(s.get_mut(), "GET /m?{} HTTP/1.1\r\nHost: t\r\n\r\n", c).unwrap(),
+            }
+        }
+        signal("-CONT");
+        for (c, s) in conns.iter_mut().enumerate() {
+            match c {
+                0 => {
+                    let (a, b) = (read_response(s), read_response(s));
+                    assert_eq!((a.0, a.2, b.0, b.2), (200, b"/p 0".to_vec(), 200, b"/q 0".to_vec()), "{}", who(c));
+                }
+                2 => {}
+                3 => {
+                    let a = read_response(s);
+                    assert_eq!((a.0, a.2), (200, b"/last 3".to_vec()), "{}", who(c));
+                    let mut rest = Vec::new();
+                    s.read_to_end(&mut rest).unwrap();
+                    assert!(rest.is_empty(), "{}: {:?} after its last answer", who(c), rest);
+                }
+                _ => {
+                    let a = read_response(s);
+                    assert_eq!((a.0, a.2), (200, format!("/m {}", c).into_bytes()), "{}", who(c));
+                }
+            }
+        }
+        write!(conns[2].get_mut(), "st: t\r\n\r\n").unwrap();
+        let a = read_response(&mut conns[2]);
+        assert_eq!((a.0, a.2), (200, b"/cut 2".to_vec()), "{}", who(2));
+        // a whole request on each connection left
+        signal("-STOP");
+        for (c, s) in conns.iter_mut().enumerate() {
+            if c != 3 {
+                write!(s.get_mut(), "GET /z?{} HTTP/1.1\r\nHost: t\r\n\r\n", c).unwrap();
+            }
+        }
+        signal("-CONT");
+        for (c, s) in conns.iter_mut().enumerate() {
+            if c != 3 {
+                let a = read_response(s);
+                assert_eq!((a.0, a.2), (200, format!("/z {}", c).into_bytes()), "{}", who(c));
+            }
+        }
+        let o = child.wait_with_output().unwrap();
+        let mut rest = String::new();
+        std::io::Read::read_to_string(&mut out, &mut rest).unwrap();
+        assert_eq!((o.status.code(), rest.as_str()), (Some(0), "done\n"), "{} on {} threads: {}", mode, threads, String::from_utf8_lossy(&o.stderr));
+    }
+}
+
 /// D754: heads cut in the middle on many connections, received in one
 /// wait in the reverse order of their numbers. 12 connections accepted
 /// (fewer than the events of a wait, 16), the server stopped, the start of
@@ -604,6 +706,28 @@ impl Drop for Server {
         if let Some(c) = &mut self.0 {
             let _ = c.kill();
             let _ = c.wait();
+        }
+    }
+}
+
+/// D774: a compiled program that can listen has the room of its table of
+/// descriptors from its start, grown on its first thread before it has
+/// another (the kernel then grows it without a wait, and the first listener
+/// starts no thread for it): 4096, or the descriptors it may have if fewer,
+/// read by the program itself before it listens and once it does.
+#[test]
+fn a_program_that_can_listen_has_its_room_at_its_start() {
+    let bin = compile(include_str!("data/std_net_fdroom.isc"), "std_net_fdroom");
+    let limits = std::fs::read_to_string("/proc/self/limits").unwrap();
+    let limit: usize = limits.lines().find(|l| l.starts_with("Max open files")).and_then(|l| l["Max open files".len()..].split_whitespace().next()).and_then(|v| v.parse().ok()).unwrap_or(usize::MAX);
+    for args in [&[][..], &["listen"][..]] {
+        let out = std::process::Command::new(&bin).args(args).output().unwrap();
+        assert!(out.status.success(), "{:?}: {}", args, String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let sizes: Vec<usize> = text.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+        assert_eq!(sizes.len(), 1 + args.len(), "{:?}: {:?}", args, text);
+        for size in sizes {
+            assert!(size >= limit.min(4096), "{:?}: room for {} descriptors (it may have {}): {:?}", args, size, limit, text);
         }
     }
 }

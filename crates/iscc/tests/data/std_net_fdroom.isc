@@ -1,0 +1,26 @@
+import * as net from "net";
+import * as sys from "sys";
+
+// a program that can listen: the room of its table of descriptors at its
+// start (`FDSize` of /proc/self/status), then after it listens
+action fdSize(): string {
+    return match (sys.readText("/proc/self/status")) {
+        Ok(t) => join(filter(lines(t), (l) => l.startsWith("FDSize:")), ""),
+        Err(e) => "no status",
+    };
+}
+
+action main(args: string[k]): i32 {
+    print(fdSize());
+    if (args.length > 0) {
+        match (net.listen("127.0.0.1", 0)) {
+            Ok(l) => {
+                const room = fdSize();
+                net.closeListener(l);
+                print(`listening ${room}`);
+            },
+            Err(e) => print("cannot listen"),
+        };
+    }
+    return 0;
+}

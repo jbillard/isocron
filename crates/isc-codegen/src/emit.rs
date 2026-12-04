@@ -1932,9 +1932,30 @@ fn emit_mode(p: &Program, opts: &Options, mode: Pre) -> R<(String, PreManifest, 
     }
     if big_stack {
         g.decls.insert("declare i32 @isc_run_big_stack(ptr, i32, ptr)".into());
+        // (D774) a program of Linux that can listen grows the table of
+        // descriptors of its process here, on its first thread, before it
+        // has another: the kernel then grows it without a wait (with
+        // several threads it waits for a grace period of RCU, D759, which
+        // the runtime gives to a thread started at the first listener:
+        // about 30 us of a processor). Room for 4096 descriptors, or for
+        // those the process may have if fewer (`prlimit64`): a descriptor
+        // made at the last place and closed (a duplicate of an `eventfd`,
+        // as the runtime does), the room told to the runtime
+        // (`isc_fd_table`), which grows it further as before; anything
+        // refused: left to the runtime
+        let listens = !opts.windows && g.decls.iter().any(|d| d.contains("@isc_sys_listen"));
+        let room = if listens {
+            g.decls.insert("@isc_fd_table = external global i64".into());
+            let sys = unix::SYSCALL;
+            format!(
+                "  %lim = alloca [2 x i64], align 8\n  %lp = ptrtoint ptr %lim to i64\n  %pr = call i64 {sys}(i64 302, i64 0, i64 7, i64 0, i64 %lp, i64 0, i64 0)\n  %prok = icmp sge i64 %pr, 0\n  br i1 %prok, label %have, label %run\nhave:\n  %soft = load i64, ptr %lim, align 8\n  %few = icmp ult i64 %soft, 4096\n  %n = select i1 %few, i64 %soft, i64 4096\n  %more = icmp ugt i64 %n, 64\n  br i1 %more, label %event, label %run\nevent:\n  %e = call i64 {sys}(i64 290, i64 0, i64 524288, i64 0, i64 0, i64 0, i64 0)\n  %eok = icmp sge i64 %e, 0\n  br i1 %eok, label %dup, label %run\ndup:\n  %at = sub i64 %n, 1\n  %d = call i64 {sys}(i64 72, i64 %e, i64 1030, i64 %at, i64 0, i64 0, i64 0)\n  %dok = icmp sge i64 %d, 0\n  br i1 %dok, label %got, label %shut\ngot:\n  %c1 = call i64 {sys}(i64 3, i64 %d, i64 0, i64 0, i64 0, i64 0, i64 0)\n  store i64 %n, ptr @isc_fd_table, align 8\n  br label %shut\nshut:\n  %c2 = call i64 {sys}(i64 3, i64 %e, i64 0, i64 0, i64 0, i64 0, i64 0)\n  br label %run\nrun:\n"
+            )
+        } else {
+            String::new()
+        };
         main.push_str(&format!(
-            "\ndefine i32 @{}(i32 %argc, ptr %argv) {{\nentry:\n  %r = call i32 @isc_run_big_stack(ptr @isc_main_body, i32 %argc, ptr %argv)\n  ret i32 %r\n}}\n",
-            main_name
+            "\ndefine i32 @{}(i32 %argc, ptr %argv) {{\nentry:\n{}  %r = call i32 @isc_run_big_stack(ptr @isc_main_body, i32 %argc, ptr %argv)\n  ret i32 %r\n}}\n",
+            main_name, room
         ));
     }
     // The allocator written in Isocron (D605): every allocation and every

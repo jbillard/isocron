@@ -20709,3 +20709,330 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
     before the commit; results/http_servers.md measured again with this
     compiler. Not pushed: a point not held, reported to the author before
     any push.
+
+- **D774 — A turn of whole requests answered from its arrivals: the
+  latency of 50 % at 16 connections on 2 cores, the one case of point 3
+  left by D773, held by more requests a second; the table of descriptors
+  of a program that can listen grown at its start; the counter of the
+  processor read by a server only where it is used; a listener of its own
+  and its server as short as with b035583 again; the forms of `net` and
+  `unix` slower by 0.2 to 1.4 % over the places each measured alone
+  (removed, or the place of a stack, or one page first touched in the
+  200 rounds of the bench) (2026-12-04).** D773 ended blocked: 35 against
+  33 us there, the order of D758 putting the latency of 50 % at the mean,
+  which the requests a second set; "both hold only with more requests a
+  second", not looked for. Looked for here.
+  - Where a request goes (`perf record` of the server of
+    bench/http_servers built with its symbols, 16 connections on 2 cores,
+    in the container of the measures; `target/prof797/`): 84 % of its
+    cycles in the kernel (one `recvfrom` and one `sendto` a request, one
+    `epoll_wait` for about 6), 15.9 % in the program: 2498 cycles and 5114
+    instructions a request against 12329 and 13698 of the kernel.
+    `serveLoop` itself 4.28 % (112 KiB of code, no place above 1.4 % of
+    its samples: the table of the connections of a turn made, sorted,
+    their places, the counts of their requests), its two loops (the
+    requests read, the responses made) 2.43 and 1.69 %, `frameOf` 1.52 %,
+    the runtime about 4 %.
+  - Tried, refused: the program built without vectors of 512 bits (`--isa
+    avx2`; the processor, a Rocket Lake, could run slower with them): 8
+    rounds alternated, 397018 requests a second against 429817 (-7.6 %),
+    the latency of 50 % 38 to 39 us against 35: its loops use the masks.
+  - A turn of whole requests. Most turns of a server with no bytes
+    pending are arrivals that each hold whole requests (one, or several
+    at once), without a fault, nothing after them, their connections
+    kept. Such a turn (`wholeTurn`, crates/isc-types/src/std/http.isc) is
+    now answered from the arrivals themselves, in the two loops
+    (`serveLoop`, `serveActionLoop` with `respondWhole`): each read
+    (`readyOf`), the responses made and sent, the connections whose send
+    failed closed; no table of the connections made and sorted
+    (`arrive`), no places, nothing kept after it (`afterAnswers`). Any
+    other turn (a head cut, a body not yet whole, a connection that closes
+    or ends, a fault, bytes pending from a turn before) goes as before,
+    its arrivals read again.
+    Its steps, each 8 rounds alternated with the compiler of D773 at 16
+    connections on 2 cores, a pure function then an action:
+    - one request an arrival only: 442186 against 427699 requests a
+      second (+3.4 %) and 442801 against 430181 (+2.9 %), the latency of
+      50 % 34 us at each of the 16 rounds against 35; the program 2241
+      cycles and 4329 instructions a request. But a turn of several
+      requests at once was read twice: `serve.pipelined` 1204.9 ns against
+      1120.8 with D773 (over 24 places -2.26 % against b035583, -9.18 %
+      before): not kept as it was;
+    - such turns told first by the ends of their heads, kept in records
+      and read with the arrivals (`zip`): +1.3 and +0.9 %, the latency of
+      50 % 35 us again: refused;
+    - told first by a count over the bytes of each arrival (its only CR
+      LF CR LF at its end), without an array: +2.0 % given an action (34
+      us at 8 rounds of 8), a pure function 440 to 442 thousand in its
+      rounds at rest: the count costs about half a percent; replaced;
+    - the turn as it is now, several requests at once answered from the
+      arrivals too (their counts, `owner`): 430 to 443 thousand requests a
+      second against 425 to 434 (a pure function, the 5 rounds with the
+      siblings of the cores at rest), 438 to 445 against 427 to 437 (an
+      action), 34 us; `serve.pipelined` 1102.9 ns, -10.53 % against
+      b035583 over 24 places (0.05, 0 of 24), `serve.action.pipelined`
+      -10.74 %.
+    Tests: `server_answers_whole_requests_from_their_arrivals`
+    (std_http.rs): 12 connections, the server stopped while they write; a
+    whole request on each; then a turn of every kind (two at once, half a
+    head, one that closes its connection, whole ones); the end of the
+    head; whole requests again; the 36 answers each its connection's, in
+    order, a pure function on 1 and 4 threads and an action.
+  - The table of descriptors at the start. D759 grows it (to 4096) by a
+    thread started at the first listener, since the kernel waits for a
+    grace period of RCU to grow the table of a process of several threads:
+    about 30 us of a processor, once (D772: `net server.roundtrip.64`).
+    A compiled program is on one thread until its `main` starts the
+    second (`isc_run_big_stack`): the `main` of a program of Linux that
+    can listen (it calls `isc_sys_listen` or `isc_sys_listenshared`) now
+    grows the table there (emit.rs: `prlimit64`, an `eventfd`, its
+    duplicate at the last place, both closed; 4096 or the descriptors the
+    process may have if fewer) and writes its room in `isc_fd_table` of
+    the runtime (its `FD_TABLE`, read as `isc_heap_mode` is): the first
+    listener finds the room and starts no thread; past half of it the
+    runtime grows it as before. No function added to the runtime (D622).
+    A program that can listen, its `FDSize` read by itself at its start
+    then once it listens: 4096 and 4096 (64 and 64 with D773, the thread
+    not yet done), 1024 with 1024 descriptors allowed, 2048 with 2000, 64
+    with 64; `strace`: one `clone` (two before); a program that cannot:
+    64, no call. Test
+    `a_program_that_can_listen_has_its_room_at_its_start`.
+  - The counter of the processor. A wait of a server read it 4 times
+    (`rdtsc`, about 25 cycles each): for the turn of a loop of a shared
+    listener (D760), and three times for the tries before a sleep (D743),
+    which a loop makes only with 16 connections or more. Now read where
+    used: by the loops of a shared listener, and by a loop that may try
+    (`server_wait`, `try_before_sleep`). An exchange through a server of
+    one connection (`net server.roundtrip.64` alone in its program): 1847
+    instructions of the program with b035583, 1908 with D773, 1890 now;
+    1622, 1534 and 1464 cycles of the program.
+  - The forms of `net` and `unix` slower by less than 3 % over the places.
+    None is flagged at its place of the bench (3 %); the sweep of the two
+    groups over 8 orders of their functions (`bench/regress.py --places 8`)
+    with the compiler of the three changes above (`l778`) still told 5
+    slower by more than twice their standard error: `net
+    server.open.close` +1.41 % (0.29), `server.roundtrip.64` +1.02 %
+    (0.18; +2.87 % with D771, +1.95 % with D772), `send.64k` +0.88 %
+    (0.38), `setTimeout` +0.48 % (0.12), `unix writeShared.64k` +0.70 %
+    (0.08); and `listen.close` +0.19 % (0.12), `unix listen.close` +0.39 %
+    (0.25) under it. D773 left them as "not treated". Each measured alone
+    here: the form at all its rounds in a program whose other forms run
+    one (target/prim770/netiso, `mkiso.py`), built by b035583 and by the
+    new compiler; `perf stat` at two counts of rounds, the compilers
+    alternated (the counters of one round: `netctr.py`); the instructions
+    of each function under callgrind (the programs built for AVX2:
+    valgrind does not run the vectors of 512 bits; `cgdiff.py`); the calls
+    of the system under `strace`, the same in number and in order for
+    every form (only `listen(fd, 4096)` for 128, `epoll_wait` of 16
+    events for 64, the connections of a server edge-triggered).
+    - `server.open.close` (a listener, a server on it, both closed): 676
+      instructions of the program a round with b035583, 854 with `l778`,
+      the kernel the same (29738 and 29729). By function: the listener
+      opened in a function of its own since D739 (+44, its registers
+      saved and the room of the table claimed by a locked instruction);
+      the count of the connections of a server in a box of its own, read
+      only by the servers that share its listener (+40, an allocation and
+      its release); `server_open` +35 and `isc_sys_serverclose` +25 (a
+      larger state; the lock of the shared listeners taken to ask whether
+      the listener is one); `close_listener` +34 (the lock again, for a
+      listener that is not shared). Removed (crates/isc-runtime/src/net.rs):
+      the shared listeners counted, the count read without the lock
+      (`no_shared`: while it is 0 no handle of the program is one of
+      theirs, `is_shared` and `close_listener` take no lock); the count of
+      the connections (`load`) made for a server of a shared listener
+      only; `first_fd_room` reads the room before it claims it;
+      `grow_fd_room`, `listen_shared` and `give_back_shared` out of the
+      line of a listener of its own. 706 instructions now (callgrind, the
+      programs for AVX2: 652, 829, 682); `net listen.close` 450, 520, 453;
+      `unix listen.close` 126 and 133. Over 8 orders of the functions with
+      the new compiler (`l779`): `server.open.close` +0.22 % (0.35),
+      `listen.close` -0.06 % (0.25), `unix listen.close` +0.01 % (0.31);
+      over 16 places of the blocks (below) +0.14 % (0.15) and -0.27 %
+      (0.25). Not slower.
+    - `server.roundtrip.64` (64 bytes written to a server, waited for,
+      sent back, read): 1847 instructions of the program a round with
+      b035583, 1908 with D773, 1890 with `l778`; the kernel 41577 and
+      41596 (+19; not the edge-triggered connections: the variant of D773
+      with level-triggered ones, 41603 against 41604). In its wait:
+      `spin_allowed` called at each wait of a server that never tries (26
+      instructions: its loops counted against the processors), and the
+      clock read twice for a wait with a delay (its end, then what is left
+      of it, a moment later). Removed: a server whose listener is its own
+      is one loop, never counted; the first wait of a call has the whole
+      delay, the clock read once. 1770 instructions now (callgrind 2040,
+      2072, 2002). Alone over 20 and 60 thousand rounds, 16 pairs: 6698.5
+      ns with b035583, 6699.9 now (6769.5 with D773).
+      In the bench (200 rounds) it stays: +0.82 % (0.17) over the 8 orders,
+      +0.42 % (0.11, 13 of 16) over 16 places of the blocks (the program
+      of the bench with K texts of 5 to 304 bytes made first and kept, K
+      from 0 to 987: `net_blocks.isc`, `abk.py`). Alone at 200 rounds
+      +0.19 % (0.12, 16 medians of 15 runs), +0.68 % (0.06, 16 of 16)
+      after the 200 servers opened of the form before it. Timed in parts
+      (`net_chunks2.isc`, 8 medians of 41 runs): its first round, which
+      accepts the connection, 23.53 us with b035583 and 27.17 now (+3.63
+      us, 8 of 8); the second +0.14 us; the 2 after -0.53 %, the 4 after
+      -0.20 %, the 12 after -0.36 %, the 180 others 6693.1 ns against
+      6673.4 (-0.29 %, 0.04). The whole: +0.06 % (0.06) in that program.
+      What the first round has more (`perf trace -F all`: the calls and
+      the page faults in order): one page fault, between the first
+      `recvfrom` of the server and its answer, a write of the program in
+      a page of its heap not touched before (4096 bytes after the 64
+      bytes it sends); none in the server part with b035583, whose
+      allocator touched the pages of a batch of blocks when it carved it
+      (`kCarve`), before the measure. The page faults of the whole
+      program: 159 and 164. That is the memory of D717 and D736 to D741
+      (a page of the heap touched when its first block is used): the
+      fault is not more work, it is in the 200 rounds measured instead of
+      before them, 3.6 us over 200 rounds, 18 ns a round, +0.27 %; the
+      rounds after it are 0.2 to 0.5 % shorter than with b035583. Kept:
+      the pages of the heap touched at their use are the gain of memory
+      the goal keeps; the form is not flagged by the bench at any place.
+    - `setTimeout` (two `setsockopt`): 76 instructions of the program and
+      2105.5 of the kernel a round with both compilers. Over 24 pairs of
+      400 and 1200 thousand rounds: the cycles of the kernel +0.72 %
+      (0.18), the time +0.66 % (0.10; 436.1 and 439.0 ns). Not the table
+      of descriptors: the new program under a limit of 64 descriptors
+      (its table left at 64) +0.43 % (0.11), the old one started with a
+      descriptor 4000 open (a table of 4096) +0.18 % (0.16). Not its
+      delay across two lines of cache: at 24 bytes of a line in both
+      (gdb). Not the blocks: +0.35 % (0.03, 16 of 16) over their 16
+      places. The place of its stack: the form called under K frames of
+      112 bytes (`net_deep.isc`: the code the same, the stack K frames
+      lower), 16 values of K, 6 pairs each: -0.43 to +0.53 % by place,
+      430.00 ns with b035583 and 430.51 now over them, +0.12 % (0.07, 10
+      of 16 slower). Over its 37 places
+      (K from 0 to 36, 8 pairs each) with the final compiler: 433.86 ns
+      with b035583 (432.53 to 436.14 by place), 433.90 now (432.81 to
+      435.71), +0.01 % (0.05, 22 of 37 slower). Not slower: the place of
+      its stack in its page.
+    - `send.64k`: 391 instructions of the program and 54555 of the
+      kernel with both; +0.60, -0.88 and +0.88 % over the 8 orders with
+      the compilers of D771, D772 and `l778`; alone -1.68 % (1.39); with
+      `l779` -0.11 % (0.18) over the 8 orders, +0.15 % (0.39) over the 16
+      places of the blocks. Noise.
+    - `unix writeShared.64k` (64 KiB copied into a shared memory): 116
+      instructions with both, the same addresses of its source and of its
+      destination (gdb), the same pages behind them (no huge page:
+      `smaps`). Alone over 100 and 300 thousand rounds -0.01 % (0.13),
+      1532 ns; at the 200 rounds of the bench 1660.3 ns against 1670.2
+      (+0.48 %, 0.15, 60 pairs): the measure of the bench holds the first
+      writes into the 16 pages of the shared memory (1670 ns a round
+      against 1532). With `l779` over the 8 orders +0.48 % (0.39, not
+      told slower). Over 24 counts
+      of pages touched before the forms (`unix_pages.isc`, 21 pairs
+      each, 200 rounds): 1546.2 ns against 1558.7, +0.81 % (0.02, 24 of
+      24): 2.5 us once, whatever the pages before. The page faults in
+      order (`perf trace -F all`): the 16 of the shared memory in the
+      measure with both; before them, while the 64 KiB written are made,
+      25 of the program with b035583 (7 pages of its stack among them)
+      and 19 now, the last two on one page not touched before. A page
+      first touched nearer the measure, as for `server.roundtrip.64`;
+      which instruction was not looked for (a gap under the threshold of
+      the bench: 20 minutes, the author's order of this day).
+  - Tests: `a_program_that_can_listen_has_its_room_at_its_start` and
+    `server_answers_whole_requests_from_their_arrivals` (above); the
+    tests of `net`, `http`, `https` and `unix` and the frontier of the
+    runtime (no function added, D622) green with the final runtime
+    before the measures (4, 24, 3, 4 and 1).
+  - Measured with the final compiler (`l779`: the three changes and the
+    listener of its own). It builds `strings`, `json`, `control`,
+    `arrays`, `maps`, `io`, `sys` and `sorts` of bench/primitives as the
+    compiler of D773 does, byte for byte: their sweeps of D773 stand.
+    - `http` over 24 places (a lambda before the one measured, the order
+      of the functions, texts before the data): `parseUrl`
+      -0.35 % (0.17), `headerOf` -0.87 % (0.28), `header` +0.59 % (0.40),
+      `text.1k` +0.33 % (0.21), `textResponse` -0.20 % (0.29), `httpDate`
+      +0.31 % (0.16), `exchange.chunked64` +0.13 % (0.10), `get.64k`
+      -0.07 % (0.11), `serve.pipelined` -10.62 % (0.07),
+      `serve.action.pipelined` -10.85 % (0.05). Slower by more than twice
+      their standard error, none flagged at its place by the bench:
+      `message` +1.16 % (0.42; +1.13 % with `l778`, -0.12 and +0.16 %
+      at the two sweeps of D773), `exchange.small` +0.69 % (0.15),
+      `get.small` +0.63 % (0.12), `request.post` +0.74 % (0.12). The
+      requests of the client run fewer instructions than with b035583
+      (`get.small` alone: 7722 of the program a request against 8090,
+      the kernel the same; the same calls of the system). Not looked
+      further: under the threshold of the bench, and the measure of 200
+      rounds holds what a program does once (above). Reported.
+    - bench/regress.py against b035583 with `l779`: the programs -5.0
+      % (nbody) to +0.5 % (mandelbrot; countwords +0.3 %), rtiow -4.4 to
+      -0.8 % on one thread, the peaks -10.8 to +0.3 %; no output differs.
+      5 forms flagged at their place: `http textResponse` +7.8 % (-0.20
+      %, 0.29, over its 24 places above); `strings indexOf.1` +7.1 %,
+      `trim` +4.1 % and `includes.3` +4.4 % (the program of `strings` is
+      the one of D773 byte for byte: -0.20 % (0.27), +0.20 % (0.99) and
+      -0.74 % over their pairs of places there); `sys env` +3.1 % (its
+      program the same bytes as with `l778`, where the same run did not
+      flag it; b035583 from 19.7 to 31.4 ns in its runs): measured
+      again, 15 runs alternated: not flagged (no form of `sys` slower by
+      3 %).
+      `http parseUrl`, flagged with `l778`, is not (-0.35 % over 24
+      places). Faster by 3 % or more: `json parse` -7.9 %, `decode`
+      -12.5 %, `strings replaceAll.1` -14.4 %, `time parseIso` -8.2 %,
+      `serve.pipelined` -10.4 %, `serve.keepalive` -3.9 %, `net
+      server.conn` -3.2 %, `sys join` -5.3 %.
+    - The points 1 to 5 (fin771.sh, as D772), measured in full with the
+      compiler of the three changes (`l778`, before the listener of its
+      own was made short; target/points778/):
+      1. the memory from 16 to 1024 connections: 98 bytes a connection
+         on 2 cores with 2 threads, 362 and 297 with 4 threads (two
+         measures), 362 on 4 cores (limit 400);
+      2. the requests a second against 0.9.0, mean of 6 rounds
+         alternated: +3.2 to +27.7 % in the 24 cases (a pure function and
+         an action; +3.2 to +4.5 % at 1 connection);
+      3. the latency of 50 %, median of 8 rounds: -36.8 to +3.0 % (16
+         connections on 2 cores: 34 us against 34.5 given a pure
+         function, 34 against 33 given an action; the limit +5 %); of 99
+         % -0.5 to -37.5 %;
+      4. the latency of 99 % at 16 connections on 2 cores, 6 rounds
+         alternated with nginx: 56 us (60 53 55 56 56 60), 55.5 given an
+         action, nginx 70 (71 78 69 66 69 71);
+      5. the time on a CPU a request against 0.9.0: -7.1 to -14.6 % in
+         the 24 cases (the 4 cases flagged by the cores busy, 3.92
+         against 3.60 at 16 connections on 4 cores, answer 24 to 28 %
+         more requests there).
+      The final compiler (`l779`) was not given those two hours again
+      (the author's order of this day: no validation of two hours for a
+      change the server of the bench does not run in its turns). Checked
+      against `l778` instead, 3 rounds alternated at the cases nearest
+      their limits, and its memory measured: 
+      a pure function, the requests a second -1.71 % at 1 connection on 2
+      cores (75562 to 77603 by round against 77295 to 78099), -0.28 % at
+      16, +0.21 % at 1024, +0.02 % at 16 with 4 threads, +0.11 and +0.98
+      % at 16 and 256 on 4 cores; the latency of 50 % the same at each
+      (12, 34, 18, 17 and 227 us; 2.08 against 2.09 ms), of 99 % 16
+      against 17 us, 58 against 60, 3.67 against 3.66 ms, 7.51 against
+      7.18 ms, 27 against 28 us, 404 against 408; as many cores busy.
+      Given an action: -1.62 % at 16 connections on 2 cores (440.7 to
+      450.0 thousand against 451.5 to 455.7, each round under; the
+      latency of 50 % 34 us against 33, 33 and 34, of 99 % 59 against
+      56) and -0.72 % at 16 on 4 cores (17 and 28 us with both). The
+      memory on 2 cores with 4 threads, two measures: 1172 and 1200 KiB
+      at 16 connections, 1528 and 1556 at 1024, 362 bytes a connection.
+      The final compiler stands where `l778` does against the limits,
+      but given an action at 16 connections on 2 cores, about 1.6 %
+      fewer requests (the functions of a turn are not among those
+      changed; not looked for): against 0.9.0 about +6 % requests there
+      for +7.8 %, the latency of 50 % 34 us against 33 as measured in
+      full (+3.0 %), of 99 % 59 against 76.
+  - D773 corrected. It ended "blocked": the latency of 50 % at 16
+    connections on 2 cores 35 us against 33, the points 3 and 4 asking
+    for opposite orders, "both hold only with more requests a second".
+    They do: the turn answered from its arrivals gives the requests a
+    second that put the latency of 50 % at 34 us with the order of D758
+    kept (34 us against 34.5 given a pure function and against 33 given an action, 8 rounds alternated each, with 9.2 and 7.8 % more requests a second than 0.9.0). The order of the answers is unchanged, point 4 with
+    it (56 us for the latency of 99 % against 70 for nginx).
+  - The goal of D743 after this decision. Held, measured in
+    full with `l778` and checked with the final compiler: the points 1
+    to 5. Point 6: the 5 forms the bench flags are not slower over their
+    places (4) or not flagged again (1). Under its threshold and slower
+    over the places: `server.roundtrip.64` (+0.82 % over 8 orders: one
+    page first touched in the measure, the rounds after it shorter),
+    `setTimeout` over the 8 orders (+0.48 %; +0.01 % over the 37 places
+    of its stack) and 4 forms of `http` (+0.6 to +1.2 % over 24 places,
+    not looked further). Point 8: this entry, results/http_servers.md
+    (the tables measured with `l778`) and CHANGELOG. The author asked on
+    this day, after two days on this goal, for the measures to be cut
+    short: the two hours of the points 1 to 5 were not run a second time
+    on the final compiler, and a gap under the threshold of the bench
+    now gets 20 to 30 minutes, then a fix or its numbers.

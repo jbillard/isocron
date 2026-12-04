@@ -186,8 +186,9 @@ struct ServerState<F: Copy> {
     /// has the fewest.
     shared: bool,
     /// Its connections, and those given to it not yet adopted (D739): read
-    /// by the servers that share its listener.
-    load: alloc::boxed::Box<core::sync::atomic::AtomicUsize>,
+    /// by the servers that share its listener (none for a server whose
+    /// listener is its own: nothing reads them, D774).
+    load: Option<alloc::boxed::Box<core::sync::atomic::AtomicUsize>>,
     /// The tries of its waits before they sleep.
     wake: Wake,
 }
@@ -227,7 +228,9 @@ impl<F: Copy> ServerState<F> {
 
     /// A connection added: its number.
     fn add(&mut self, fd: F) -> i64 {
-        self.load.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        if let Some(load) = &self.load {
+            load.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        }
         self.adopt(fd)
     }
 
@@ -259,7 +262,9 @@ impl<F: Copy> ServerState<F> {
     /// The connection `id` taken out: its socket.
     fn take(&mut self, id: i64) -> Option<F> {
         let i = self.conns.binary_search_by_key(&id, |c| c.0).ok()?;
-        self.load.fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
+        if let Some(load) = &self.load {
+            load.fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
+        }
         Some(self.conns.remove(i).1)
     }
 }
@@ -582,7 +587,8 @@ mod imp {
 
     /// The server `st` on the shared listener of its handle (`give`).
     fn join(st: &ServerState<c_int>) {
-        let (l, ep, load) = (st.listener, st.ep, &*st.load as *const core::sync::atomic::AtomicUsize);
+        let Some(load) = st.load.as_deref() else { return };
+        let (l, ep, load) = (st.listener, st.ep, load as *const core::sync::atomic::AtomicUsize);
         with_shared(|list| {
             if let Some(e) = list.iter_mut().find(|e| e.handles.contains(&l)) {
                 e.servers.push(SharedServer { handle: l, ep, load, given: alloc::vec::Vec::new(), cpu: usize::MAX });
@@ -593,21 +599,37 @@ mod imp {
     struct SharedListeners {
         lock: core::sync::atomic::AtomicBool,
         list: core::cell::UnsafeCell<alloc::vec::Vec<SharedListener>>,
+        /// How many listeners the list has, written before the lock is
+        /// given back: a listener that is not shared is told without the
+        /// lock while there is none (`no_shared`, D774).
+        count: core::sync::atomic::AtomicUsize,
     }
 
     // SAFETY: `list` is read and written only while `lock` is held
     unsafe impl Sync for SharedListeners {}
 
-    static SHARED: SharedListeners = SharedListeners { lock: core::sync::atomic::AtomicBool::new(false), list: core::cell::UnsafeCell::new(alloc::vec::Vec::new()) };
+    static SHARED: SharedListeners = SharedListeners { lock: core::sync::atomic::AtomicBool::new(false), list: core::cell::UnsafeCell::new(alloc::vec::Vec::new()), count: core::sync::atomic::AtomicUsize::new(0) };
 
     fn with_shared<T>(f: impl FnOnce(&mut alloc::vec::Vec<SharedListener>) -> T) -> T {
         while SHARED.lock.compare_exchange_weak(false, true, core::sync::atomic::Ordering::Acquire, core::sync::atomic::Ordering::Relaxed).is_err() {
             core::hint::spin_loop();
         }
         // SAFETY: the lock is held
-        let r = f(unsafe { &mut *SHARED.list.get() });
+        let list = unsafe { &mut *SHARED.list.get() };
+        let r = f(list);
+        SHARED.count.store(list.len(), core::sync::atomic::Ordering::Release);
         SHARED.lock.store(false, core::sync::atomic::Ordering::Release);
         r
+    }
+
+    /// Whether no listener is shared: none of the handles of the program
+    /// is one of a shared listener then (a handle of one is in the list
+    /// from its `listen_on` to its `close_listener`). A listener of its
+    /// own opened, given to a server and closed took the lock twice (D774:
+    /// `net server.open.close`, 178 instructions of the program more than
+    /// with b035583, 34 of them here).
+    fn no_shared() -> bool {
+        SHARED.count.load(core::sync::atomic::Ordering::Acquire) == 0
     }
 
     const F_DUPFD_CLOEXEC: usize = 1030;
@@ -622,6 +644,15 @@ mod imp {
                 Err(code) => HandleCode { h: -1, code },
             };
         }
+        listen_shared(addr, len, family)
+    }
+
+    /// A handle of the listener shared on the address `addr` (its first
+    /// `len` bytes), the listener opened with the first: out of
+    /// `listen_on`, whose listener of its own is then as short as before
+    /// D739 (D774).
+    #[inline(never)]
+    fn listen_shared(addr: [u8; 28], len: usize, family: u16) -> HandleCode {
         with_shared(|list| {
             let at = match list.iter().position(|e| e.len == len && e.addr[..len] == addr[..len]) {
                 Some(i) => i,
@@ -669,8 +700,15 @@ mod imp {
 
     /// The room of the table of descriptors as this runtime knows it (0:
     /// the process has no listener yet; `FD_TABLE_START`: the kernel's;
-    /// `usize::MAX`: not to be grown).
-    static FD_TABLE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+    /// `usize::MAX`: not to be grown). A compiled program that can listen
+    /// grows its table itself at its start, on its first thread, before it
+    /// has another (the code of its `main`, emit.rs, D774: the kernel then
+    /// grows it without a wait), and writes the room here (`isc_fd_table`,
+    /// as it reads `isc_heap_mode`): its first listener starts no thread
+    /// for it (about 30 us of a processor, once: 200 exchanges through a
+    /// server were 2 % longer by it, D772).
+    #[export_name = "isc_fd_table"]
+    pub static FD_TABLE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
     const FD_TABLE_START: usize = 64;
     /// Whether a thread is growing the table (`grow_fd_room`).
     static FD_GROWING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -711,7 +749,10 @@ mod imp {
     /// most the descriptors it may have), before any connection waits.
     fn first_fd_room() {
         use core::sync::atomic::Ordering::Relaxed;
-        if FD_TABLE.compare_exchange(0, FD_TABLE_START, Relaxed, Relaxed).is_ok() {
+        // (read first: every listener after the first, and the first of a
+        // program that grew its table at its start, pays no locked
+        // instruction, D774)
+        if FD_TABLE.load(Relaxed) == 0 && FD_TABLE.compare_exchange(0, FD_TABLE_START, Relaxed, Relaxed).is_ok() {
             grow_fd_room();
         }
     }
@@ -731,6 +772,8 @@ mod imp {
     /// wait of the kernel is that thread's alone (40 to 48 ms for the
     /// thread of a first `listen` otherwise): the others take descriptors
     /// in the room there is.
+    #[cold]
+    #[inline(never)]
     fn grow_fd_room() {
         use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
         if FD_GROWING.swap(true, Acquire) {
@@ -791,6 +834,7 @@ mod imp {
 
     /// A socket listening on the address `addr` (the bytes of a
     /// `sockaddr`), reusable at once, or a code.
+    #[inline(always)]
     fn open_listener(addr: &[u8], family: u16) -> Result<c_int, i64> {
         let fd = socket(family, SOCK_STREAM);
         if fd < 0 {
@@ -818,7 +862,7 @@ mod imp {
 
     /// Whether `l` is a handle of a listener of `sysListenShared`.
     fn is_shared(l: c_int) -> bool {
-        with_shared(|list| list.iter().any(|e| e.handles.contains(&l)))
+        !no_shared() && with_shared(|list| list.iter().any(|e| e.handles.contains(&l)))
     }
 
     /// The listener `l` closed (none: -1): a handle of a shared one given
@@ -827,12 +871,23 @@ mod imp {
         if l < 0 {
             return;
         }
+        if !no_shared() {
+            give_back_shared(l as c_int);
+        }
+        linux::close(l as c_int);
+    }
+
+    /// The handle `l` out of the list of the shared listeners, if it is
+    /// one of theirs (`close_listener`, out of its line).
+    #[cold]
+    #[inline(never)]
+    fn give_back_shared(l: c_int) {
         with_shared(|list| {
-            if let Some(i) = list.iter().position(|e| e.handles.contains(&(l as c_int))) {
-                list[i].handles.retain(|&h| h != l as c_int);
+            if let Some(i) = list.iter().position(|e| e.handles.contains(&l)) {
+                list[i].handles.retain(|&h| h != l);
                 // (its server out of the list, the connections given to it
                 // and not adopted closed)
-                if let Some(j) = list[i].servers.iter().position(|s| s.handle == l as c_int) {
+                if let Some(j) = list[i].servers.iter().position(|s| s.handle == l) {
                     for &g in &list[i].servers[j].given {
                         linux::close(g);
                     }
@@ -844,7 +899,6 @@ mod imp {
                 }
             }
         });
-        linux::close(l as c_int);
     }
 
     /// `accept` on the listener `l`: the connection (or a negative code) and
@@ -1177,7 +1231,7 @@ mod imp {
             close_listener(l);
             return HandleCode { h: -1, code: net_code(r) };
         }
-        let st = alloc::boxed::Box::new(ServerState { listener: l as c_int, next: 1, conns: alloc::vec::Vec::new(), ep: ep as c_int, tls: 0, sessions: alloc::vec::Vec::new(), scratch: Default::default(), more: alloc::vec::Vec::new(), shared, load: alloc::boxed::Box::new(core::sync::atomic::AtomicUsize::new(0)), wake: Wake::default() });
+        let st = alloc::boxed::Box::new(ServerState { listener: l as c_int, next: 1, conns: alloc::vec::Vec::new(), ep: ep as c_int, tls: 0, sessions: alloc::vec::Vec::new(), scratch: Default::default(), more: alloc::vec::Vec::new(), shared, load: shared.then(|| alloc::boxed::Box::new(core::sync::atomic::AtomicUsize::new(0))), wake: Wake::default() });
         if shared {
             join(&st);
         }
@@ -1302,17 +1356,25 @@ mod imp {
     }
 
     fn server_wait(st: &mut ServerState<c_int>, max: i64, ms: i64) -> WaitOut {
-        if !st.wake.sliced && !spin_allowed(st) {
+        // (a server whose listener is its own is one loop, never more than
+        // the processors: not counted, D774)
+        if st.shared && !st.wake.sliced && !spin_allowed(st) {
             ask_short_slice(st);
         }
         reap_fd_grower();
         // a turn of `STALL` or more (its work, a sleep, or a time without
         // its processor): the loop looks whether another shares it
-        let now = counter();
-        if st.shared && st.wake.seen != 0 && now.wrapping_sub(st.wake.seen) > STALL {
-            leave_shared_cpu(st);
+        // (the counter of the processor read only where it is used, D774:
+        // here by the loops of a shared listener, below by a loop that may
+        // try its wait before it sleeps; a server of a few connections read
+        // it 4 times a wait, about 25 cycles each)
+        if st.shared {
+            let now = counter();
+            if st.wake.seen != 0 && now.wrapping_sub(st.wake.seen) > STALL {
+                leave_shared_cpu(st);
+            }
+            st.wake.seen = now;
         }
-        st.wake.seen = now;
         let empty = || IscArray { ptr: empty_bytes(), len: 0 };
         let max = max.clamp(1, 1 << 24) as usize;
         let mut evs = [EpollEvent { events: 0, data: 0 }; WAIT_EVENTS];
@@ -1362,6 +1424,9 @@ mod imp {
         let mut first = true;
         loop {
             let left = match deadline {
+                // (the first wait has the whole delay: the clock, just
+                // read for the end of the delay, is not read again, D774)
+                Some(_) if first => ms.min(i32::MAX as i64) as isize,
                 Some(d) => (d.saturating_sub(crate::isc_clock_ns()).div_ceil(1_000_000)).min(i32::MAX as u64) as isize,
                 None => -1,
             };
@@ -1375,7 +1440,8 @@ mod imp {
             // thread that grew the table of descriptors is to be joined)
             let reap = left < 0 && FD_GROWER.load(core::sync::atomic::Ordering::Relaxed) != 0;
             if n == 0 {
-                let before = counter();
+                // (read for a wait left without a try alone)
+                let before = if st.wake.skipped { counter() } else { 0 };
                 let sleep = if reap { REAP_MS } else { left };
                 // SAFETY: the kernel writes at most WAIT_EVENTS events at `evs`, of this
                 // frame
@@ -1389,7 +1455,9 @@ mod imp {
                     st.wake.skip = 0;
                 }
             }
-            st.wake.last = counter();
+            // (the end of the wait, for the work until the next: of a loop
+            // that may try alone; 0: not known)
+            st.wake.last = if st.conns.len() >= WAIT_EVENTS { counter() } else { 0 };
             if n < 0 {
                 st.keep_scratch((ids, lens, data));
                 return WaitOut { ids: empty(), lens: empty(), data: empty(), code: net_code(n) };
@@ -1548,12 +1616,16 @@ mod imp {
     /// connection a loop never tries (the server busy 0.53 of a core, as
     /// without the tries, against 1.01 with tries without a bound).
     fn try_before_sleep(st: &mut ServerState<c_int>, evs: &mut [EpollEvent; WAIT_EVENTS]) -> isize {
+        // (a server of a few connections never tries: its work not timed)
+        if st.conns.len() < WAIT_EVENTS {
+            return 0;
+        }
         let now = counter();
         if st.wake.last != 0 && now != 0 {
             let b = now.wrapping_sub(st.wake.last);
             st.wake.busy = if st.wake.busy == 0 { b } else { (st.wake.busy * 7 + b) / 8 };
         }
-        if now == 0 || st.conns.len() < WAIT_EVENTS || !spin_allowed(st) {
+        if now == 0 || (st.shared && !spin_allowed(st)) {
             return 0;
         }
         if st.wake.skip > 0 {
@@ -2396,7 +2468,7 @@ mod imp {
                 *out = HandleCode { h: -1, code };
                 return;
             }
-            let st = alloc::boxed::Box::new(ServerState { listener: l as usize, next: 1, conns: alloc::vec::Vec::new(), ep: 0usize, tls: 0, sessions: alloc::vec::Vec::new(), scratch: Default::default(), more: alloc::vec::Vec::new(), shared: false, load: alloc::boxed::Box::new(core::sync::atomic::AtomicUsize::new(0)), wake: Wake::default() });
+            let st = alloc::boxed::Box::new(ServerState { listener: l as usize, next: 1, conns: alloc::vec::Vec::new(), ep: 0usize, tls: 0, sessions: alloc::vec::Vec::new(), scratch: Default::default(), more: alloc::vec::Vec::new(), shared: false, load: None, wake: Wake::default() });
             *out = HandleCode { h: alloc::boxed::Box::into_raw(st) as i64, code: 0 };
     
         }

@@ -929,6 +929,29 @@ action afterAnswers(s: net.Server, ps: Pending[n], changed: i64[c], readies: Rea
     return [left, places] as const;
 }
 
+// whether the arrivals `xs` of a wait, read as `rs`, are the turn most
+// waits give a server with no bytes pending (D774): each one whole request
+// or several, without a fault, nothing after them, its connection kept.
+// Such a turn is answered from the arrivals themselves: no table made of
+// them and sorted, no places, nothing kept after it. (A request cut, a
+// connection that closes or ends, a fault: the turn as before.)
+function wholeTurn(xs: net.Arrival[m], rs: Ready[m]): boolean {
+    return m > 0 && count(iota(m), (j) => rs[j].items.length == 0 || rs[j].closes || rs[j].used != xs[j].bytes.length) == 0;
+}
+
+// the responses to the requests of such a turn from the `j`-th on, each
+// asked to the action `handler` in its turn, written into `acc` (as
+// `respondFrom`)
+action respondWhole(handler: action (Request) => Response, xs: net.Arrival[m], rs: Ready[m], upto: i64[u], counts: i64[m], date: string, j: i64, acc: Out[t]): Out[t] {
+    if (j == acc.length) {
+        return acc;
+    }
+    const i = owner(upto, j, 0, upto.length);
+    const item = rs[i].items[j - (upto[i] - counts[i])];
+    const response = handler(requestAt(xs[i].bytes, item.start, item.end, item.head, item.frame.length));
+    return respondWhole(handler, xs, rs, upto, counts, date, j + 1, acc.with(j, outOf(xs[i].id, responseBytes(response, true, item.frame.head, date), true)));
+}
+
 // the bytes of the responses to the requests ready from the `j`-th on,
 // each asked to the action `handler` in its turn (a fault answered without
 // it), written into `acc` (owned: changed in place, rule A of D351) as the
@@ -959,6 +982,22 @@ action serveActionLoop(s: net.Server, handler: action (Request) => Response, ps:
     if (total == 0) {
         return match (net.wait(s, READ_LIMIT, -1)) {
             Ok(xs) => {
+                if (ps.length == 0) {
+                    const rs = map(xs, (a) => readyOf(a.bytes));
+                    if (wholeTurn(xs, rs)) {
+                        const sizes = map(rs, (r) => r.items.length);
+                        const ends = scan(sizes, (a, b) => a + b, 0);
+                        const n = ends[ends.length - 1];
+                        const outs = respondWhole(handler, xs, rs, ends, sizes, httpDate(time.now()), 0, fill(n, outOf(0, [], false)));
+                        closeAll(s, sendAll(s, outs, 0, []), 0);
+                        const all = answered + n;
+                        if (limit > 0 && all >= limit) {
+                            net.closeServer(s);
+                            return Ok(());
+                        }
+                        return serveActionLoop(s, handler, ps, changed, all, limit);
+                    }
+                }
                 const [next, places, ended] = arrive(ps, xs);
                 closeAll(s, ended, 0);
                 return serveActionLoop(s, handler, next, places, answered, limit);
@@ -995,6 +1034,28 @@ action serveLoop(s: net.Server, handler: (Request) => Response, ps: Pending[n], 
     if (total == 0) {
         return match (net.wait(s, READ_LIMIT, -1)) {
             Ok(xs) => {
+                if (ps.length == 0) {
+                    const rs = map(xs, (a) => readyOf(a.bytes));
+                    if (wholeTurn(xs, rs)) {
+                        const sizes = map(rs, (r) => r.items.length);
+                        const ends = scan(sizes, (a, b) => a + b, 0);
+                        const n = ends[ends.length - 1];
+                        const date = httpDate(time.now());
+                        const outs = parallel map(iota(n), (j) => {
+                            const i = owner(ends, j, 0, ends.length);
+                            const item = rs[i].items[j - (ends[i] - sizes[i])];
+                            const response = handler(requestAt(xs[i].bytes, item.start, item.end, item.head, item.frame.length));
+                            return outOf(xs[i].id, responseBytes(response, true, item.frame.head, date), true);
+                        });
+                        closeAll(s, sendAll(s, outs, 0, []), 0);
+                        const all = answered + n;
+                        if (limit > 0 && all >= limit) {
+                            net.closeServer(s);
+                            return Ok(());
+                        }
+                        return serveLoop(s, handler, ps, changed, all, limit);
+                    }
+                }
                 const [next, places, ended] = arrive(ps, xs);
                 closeAll(s, ended, 0);
                 return serveLoop(s, handler, next, places, answered, limit);

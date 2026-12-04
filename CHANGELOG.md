@@ -45,6 +45,29 @@
   document of `bench/primitives/json.isc` 2.6 % faster than with the
   compiler of the reference of D743 over 32 places of its code (it was 0.5
   to 1.2 % slower since 0.10.0) (D773).
+- A server answers a turn whose arrivals are each whole requests, their
+  connections kept, from the arrivals themselves (`http.serve`,
+  `http.serveOn`): no table of the connections made and sorted for it, no
+  places, nothing kept after it; any other turn (a request cut, a
+  connection that closes or ends, a fault) as before. With 16 connections
+  on 2 cores 440 thousand requests a second against 429, the latency of
+  50 % 34 us against 35 (D774).
+- A server with fewer than 16 connections a loop no longer reads the
+  counter of the processor at each of its waits (4 reads a wait since
+  0.10.0, about 25 cycles each: they time the tries of a loop that has
+  16 or more) (D774).
+- A compiled program of Linux that can listen grows the table of
+  descriptors of its process at its start, before it has a second thread
+  (the kernel then grows it without a wait): its first listener no longer
+  starts a thread for it (about 30 us of a processor, once, since 0.10.0)
+  (D774).
+- A listener that is not shared, and a server on it, are opened and closed
+  without the lock of the shared listeners and without the count that only
+  the servers of a shared listener read; a server on a listener of its own
+  no longer counts its loops at each wait, and a wait with a delay reads
+  the clock once (a server opened and closed: 706 instructions of the
+  program against 854 before this change; an exchange through a server
+  1770 against 1890) (D774).
 
 ## 0.10.1 — 2026-12-02
 

@@ -13,7 +13,7 @@ use isc_ir::SysOp;
 /// A call of the kernel: its number, then six arguments (`rdi`, `rsi`,
 /// `rdx`, `r10`, `r8`, `r9`); the result in `rax`, `rcx` and `r11`
 /// clobbered, memory read and written.
-const SYSCALL: &str = "asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}\"";
+pub(super) const SYSCALL: &str = "asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}\"";
 
 /// The result of a call of the kernel as a code; `again`: `EAGAIN` the
 /// code 6 of a time limit passed (`SO_RCVTIMEO`), as `net_code` of the
