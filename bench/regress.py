@@ -24,7 +24,12 @@ shows its cause) or refused before a push.
 
 `--places N`: the primitives at N places of their code instead of one
 (`primitives` below); both compilers must read ISC_LINK_ARGS (D772: for
-one before it, a build of its sources with those lines of `iscc`).
+one before it, a build of its sources with those lines of `iscc`). The
+places are those of the functions of the runtime: the code of the program
+starts on a page (D212) and moves by whole pages among them, its loops at
+the same place modulo 4096 at every N (D780). A form whose time is in the
+code of the program is measured N times at one place: its sweep is one
+that moves that code, the same places given to both compilers (D773).
 `--programs a,b`: the times of those programs only (one flagged, measured
 again).
 
@@ -76,9 +81,9 @@ def log(*a):
 
 def build(iscc, src, out, place=0):
     """`src` built by `iscc`; at a place of its code other than the one of
-    the linker when `place` is not 0: the functions of the program and of
-    the runtime in the order of the shuffle of that seed (ISC_LINK_ARGS,
-    D772)."""
+    the linker when `place` is not 0: the functions of the runtime in the
+    order of the shuffle of that seed (ISC_LINK_ARGS, D772), the code of
+    the program among them, whole and on its page (D212, D780)."""
     os.makedirs(os.path.dirname(out), exist_ok=True)
     env = dict(os.environ, ISC_LINK_ARGS="--shuffle-sections=.text*=%d" % place) if place else None
     subprocess.run([iscc, "build", os.path.basename(src), "-o", out], cwd=os.path.dirname(src), check=True, stdout=subprocess.DEVNULL, env=env)
@@ -196,8 +201,10 @@ def primitives(a, compilers):
     alternated, the median of each form; a form 3 % slower, or whose
     checksums differ: a regression. With `--places N` (D772), the groups
     of `--groups` at N places of their code (the order of the functions of
-    the program and of the runtime shuffled by the linker, the same seed
-    for both compilers), `--prim-runs` runs alternated at each: for each
+    the runtime shuffled by the linker, the same seed for both compilers;
+    the code of the program keeps its place modulo 4096, D780: N places
+    for a form of the runtime, one for a form whose time is in the code
+    of the program), `--prim-runs` runs alternated at each: for each
     form the mean over the places of its medians and the differences by
     place; a form slower by more than twice the standard error of those
     differences: a regression (the place of the code moves a form by
@@ -293,6 +300,7 @@ def primitives(a, compilers):
                 if flag:
                     regressions.append("%s %s: %+.2f %% over %d places (standard error %.2f; %.3f to %.3f ns)" % (g, name, d, len(dd), se, statistics.mean(o), statistics.mean(n)))
             log("%-8s %d forms over %d places, %d slower by more than twice the standard error" % (g, len(med["old"]), len(places), slower))
+            log("%-8s (places of the functions of the runtime; the code of the program at one place modulo 4096, D780)" % g)
             continue
         # (two binaries the same byte for byte: what moves is the machine)
         same_bin = open(bins["old"], "rb").read() == open(bins["new"], "rb").read()

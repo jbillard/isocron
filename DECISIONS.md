@@ -21442,3 +21442,106 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
     (+0.42 and +0.31 % over 12 orders, +0.62 and +0.31 % over 16 places
     of the stack), not all; `exchange.small` (D762, its place),
     `indexOf.1` and `trim` (above), `server.roundtrip.64` (D776) open.
+
+- D780: `indexOf.1` and `trim` over the orders the linker shuffles: one
+  place of their code measured 8 times. D779 found `strings indexOf.1`
+  +7.3 % and `trim` +6.9 % against b035583 at every one of 8 orders
+  (`bench/regress.py --places 8`), where D773 had judged them not slower
+  over places paired by the offset of their task, and left the two sweeps
+  to be reconciled.
+  - The instructions of a call, counted (`target/iso780/strings_sel.isc`:
+    the bench of `strings`, the form an argument names at its rounds and
+    the 19 others at one; `perf stat` at 1 and 401 rounds; 4 orders;
+    b035583, the compiler of 0.10.2 and the one of D779): `indexOf.1`
+    55.440, 55.432 and 55.432 at every order, 17.297, 17.295 and 17.295
+    branches; `trim` 101.225, 101.217 and 101.217, 34.024, 34.022 and
+    34.022 (0.008 a call: the 33 instructions of a round). The same for
+    the 13 forms of `time` (`toInstant` 774424 and 774413 a round,
+    `formatIso` 3005397 and 3005364: `toInstant` +0.71 % and `formatIso`
+    +0.65 % in the same sweep).
+  - The code: the loop of `indexOf.1` disassembled in the binaries of
+    b035583 and of D779, 115 lines: the same, instruction for instruction.
+    Its address in the 4 orders: 0x16db0, 0x1adb0, 0x2ddb0 and 0x19db0
+    with b035583, 0x16cc0, 0x26cc0, 0x1ecc0 and 0x24cc0 with 0.10.2,
+    0x16d00, 0x26d00, 0x1ed00 and 0x24d00 with D779: 48 modulo 64 with the
+    first, 0 with the others, the 12 low bits the same at every order. The
+    two hot places of `trim` likewise (0x...7d0 and 0x...ac0; 0x...860 and
+    0x...b50).
+  - Why: the generated code starts on a page (D212, `isc_code_start`), its
+    functions after it in one section. The shuffle of the linker moves
+    that section whole, by pages, among the functions of the runtime: it
+    gives N places to the code of the runtime and one, modulo 4096, to
+    the code of the program. For a form whose time is in the code of the
+    program `--places 8` is 8 measures of one place: 8 of 8, a standard
+    error of 0.2.
+  - So the two sweeps do not disagree. The one of D773 moves the code of
+    the form and gives both compilers the same places; its reading stands:
+    the same instructions, the same code, another place of it (D773: -0.20
+    and +0.20 % at the same places). The sentence of D779 ("D773's reading
+    does not stand until they are reconciled") is withdrawn: point 6 of
+    the goal of D743 is not open for `indexOf.1` and `trim`.
+  - What it says of the sweeps of D778 and D779 over 12 orders: the forms
+    of `http` run code of the program (the function of the client) and
+    code of the runtime; the orders moved the second only. The step of
+    D754 does not rest on them alone: the compilers of D754 to D774 with
+    the block made in place and those without it (D753, the trials of
+    D778 and D779), each its own layout of the code of the program, on
+    each side of it.
+  - `bench/regress.py`: its text said the functions of the program
+    shuffled too; corrected, and a line under the results of `--places`
+    says which code had places.
+  - The release 0.10.2 on GitHub: made 2026-12-04 20:16 from the commit of
+    its tag (a8c7791), once the login of `gh` was renewed (the first try
+    stopped at the page: 401, after the push of the commit and of the
+    tag): the four files of `target/rel102out`, their sizes those of the
+    page, `SHA256SUMS` read back from it, the link of the README
+    answering.
+  - The compiler of D779 against b035583 at one place (`bench/regress.py`,
+    all groups): 4 forms flagged, none new. `walk` +1.1 % (1000.0 to
+    1011.5): -0.1, -0.0 and +0.3 % measured again, 7988267775 instructions
+    for 7988265885: noise. `http textResponse` +10.6 % (8.462 to 9.358
+    ns): 483763 instructions a round with b035583, 483749 with 0.10.2,
+    483702 with D779; +7.8 % with 0.10.2 at that place already, +0.02 %
+    over 24 paired places (D773): its place. `indexOf.1` +7.6 % and `trim`
+    +9.1 %: above. No peak moved. The forms of the sockets of the bench of
+    `http`, their instructions a round together: 1652621 with b035583,
+    1148918 with 0.10.2, 1156012 with D779 (+7094: the calls of the tasks
+    of the short `reduce`, in place before).
+  - The points 1 to 5 of the goal of D743 with the compiler of D779
+    (`target/points780`), 8 rounds alternated with 0.9.0: memory 89, 366,
+    305 and 370 bytes a connection (limit 400). A pure function: requests
+    +3.3 to +27.4 % in the 12 cases, the latency of 50 % 0.0 to -31.5 %
+    (34.0 us for 37.0 at 16 connections on 2 cores), of 99 % -0.5 to
+    -56.5 %, the time on a CPU a request -8.3 to -13.5 %. An action:
+    requests +2.9 to +26.4 %, the latency of 50 % +3.0 % at 16 connections
+    on 2 cores (34 us for 33, the rounds of 0.9.0 29 to 34: its two
+    states, D774) and 0.0 to -22.7 % elsewhere, of 99 % -0.5 to -36.8 %
+    (59.5 us for 75.5), the time on a CPU a request -6.3 to -13.4 %.
+    Against nginx at 16 connections on 2 cores, 6 rounds alternated: 57.5
+    us and 59 us given an action for 70.5. 4 cases flagged for their
+    cores, all on 4 cores (3.93 for 3.61 at 16 connections, 26 to 27 %
+    more requests, the time on a CPU a request 12.2 to 13.5 % lower): the
+    reading of D775, no point above.
+  - The machine during them. From about 19:00 another service of the
+    machine took one core 19 s of every 60, on the CPUs left to the rest
+    of the machine: the siblings of the cores of the server. The gate of
+    the series (30 s under one busy CPU) did not open for 1 h 50; found
+    late, the series stopped. The series of the pure function, measured
+    before (18:27 to 19:02): 89 of its 192 measures with more than 700
+    ticks on the 4 siblings in their 10 s (a quiet one 140 to 600); read
+    with the others only: requests +3.1 to +27.7 %, no latency of 50 % nor
+    of 99 % above. The rest (the action, nginx, memory, the publication)
+    measured with a driver that places each measure in the pauses of that
+    service: the ticks of the siblings read each second, a burst 4 of the
+    last 5 seconds above 65 ticks, a measure started 2 to 26 s after the
+    end of a burst or when none came for 75 s (a first version let a
+    measure start before the first burst seen and took a spike of one
+    second for a burst: 2 of 8 measures disturbed; then 0 of 12). The
+    series of the action: 12 of 192 measures above 700 ticks; with the
+    others only requests +3.0 to +28.5 % and the same latencies (the 16
+    measures at 16 connections on 2 cores all quiet).
+  - Left open of point 6, as D778 and D779 recorded them, all under 1 % or
+    at it: `exchange.small` (+0.6 to +0.9 %, D762, the same instructions),
+    what is left of `get.small` and `request.post` (+0.3 to +0.6 %), `net
+    server.roundtrip.64` (+1.07 %, D776), `setTimeout` (+0.69 %) and
+    `lookup` (+1.00 %).
