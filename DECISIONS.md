@@ -21661,3 +21661,20 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
     `server.roundtrip.64` and `lookup` not slower, `setTimeout` the same
     instructions. What D778 to D780 had left open is closed by a cause
     removed or by the code shown the same.
+  - The compiler of the commit against b035583 at one place
+    (`bench/regress.py`, every group and program): 5 forms flagged, none
+    of this change: `http textResponse` +10.7 %, `strings indexOf.1`
+    +8.5 % and `trim` +8.7 % (their place: D773, D780); `strings less`
+    +3.4 % (2.593 to 2.682 ns, its ranges overlapping: 123118 instructions
+    a round with b035583, 123108 with D779, 123110 with the commit, the
+    same branches); `unix mapShared` +5.9 % (1646.9 to 1801.5 ns and
+    1643.8 to 1801.2 over its runs: the same range). No program slower
+    (`walk` +0.2 %), no peak above (`walk` and spectral-norm -9.0 %). The
+    four series of isocron-ui pass. The server of the measures (D780) is
+    compiled whole before and after, its code the same but `thread_count`
+    (64 bytes): the points 1 to 5 are not measured again.
+  - Met on the way: the worktree of the suite, under /tmp, had lost 388
+    tracked files to the cleaning of /tmp (all of `bench/primitives`);
+    the new test, which reads the bench of `http`, failed there (3 runs of
+    180) until they were checked out again; the suite then passed on the
+    same commit.
