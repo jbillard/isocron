@@ -4558,9 +4558,17 @@ fn thread_count() -> usize {
     }
     let n = n.clamp(1, 256);
     let gen = GEN.gen.load(Ordering::Acquire);
-    // the shares free for the next job (D651)
-    for s in &SHARES {
-        s.gen.store(gen, Ordering::Relaxed);
+    // the shares free for the next job (D651): each holds the generation
+    // before it. No job is published before this call (`parallel_for`
+    // counts the threads first), so that generation is 0, which the shares
+    // hold from the start of the program: nothing is written then (D781:
+    // written all the same, the 256 lines were 8 pages first touched here,
+    // 11 page faults and 12 us in the first round of whichever loop asked
+    // first)
+    if gen != 0 {
+        for s in &SHARES {
+            s.gen.store(gen, Ordering::Relaxed);
+        }
     }
     // (D762) no worker started here: a program that shares no loop has
     // none (`parallel_for` starts them at the first job)

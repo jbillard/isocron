@@ -25,10 +25,22 @@
 
 use std::collections::{HashMap, HashSet};
 
-/// The lines of the bodies of the functions of a part, at least: a module
-/// with fewer than two parts of these is compiled whole (the programs of
-/// the measures have 58 000 lines at most).
+/// The lines of the bodies of the functions of a part, at least.
 pub const PART_LINES: usize = 100_000;
+
+/// The lines of the bodies of the functions under which a module is
+/// compiled whole. The rule of D711: the programs of the measures are
+/// compiled whole (58 000 lines at most then, the line at two parts). The
+/// largest is now the bench of `http`, 247 042 lines (176 004 with the
+/// compiler of b035583): cut in two since it passed 200 000, its forms of
+/// the client 0.3 to 0.5 % slower over 24 orders of all its functions and
+/// the reading of a chunked body 1 % more instructions (a part no longer
+/// knows what the functions of the other write: a thread-local read again
+/// at each chunk), for 5 of the 11.6 s of its compilation (D781). The line
+/// is the first count of parts above it; the test of parts.rs
+/// (`the_programs_of_the_measures_are_compiled_whole`) fails when a
+/// program of the measures passes it.
+pub const WHOLE_LINES: usize = 300_000;
 
 /// The largest function copied into each part that calls it: LLVM inlines
 /// a function of several calls up to a cost of 250 (about 50 instructions,
@@ -146,10 +158,13 @@ pub fn split_module(module: &str, threads: usize) -> Option<Vec<String>> {
         }
         i += 1;
     }
-    // (`$ISC_SPLIT_LINES`: fewer lines a part, for the tests)
-    let per = std::env::var("ISC_SPLIT_LINES").ok().and_then(|v| v.trim().parse::<usize>().ok()).filter(|&n| n > 0).unwrap_or(PART_LINES);
+    // (`$ISC_SPLIT_LINES`: fewer lines a part, for the tests; a module of
+    // two parts of them is then cut)
+    let asked = std::env::var("ISC_SPLIT_LINES").ok().and_then(|v| v.trim().parse::<usize>().ok()).filter(|&n| n > 0);
+    let per = asked.unwrap_or(PART_LINES);
+    let whole = if asked.is_some() { 2 * per } else { WHOLE_LINES };
     let parts = threads.min(body_lines / per);
-    if parts < 2 || funcs.is_empty() {
+    if body_lines < whole || parts < 2 || funcs.is_empty() {
         return None;
     }
     let mut inside = vec![false; lines.len()];

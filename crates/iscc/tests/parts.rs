@@ -49,6 +49,21 @@ fn a_module_in_parts_is_the_same_program() {
     }
 }
 
+/// D781: the programs of the measures are compiled whole (the rule of
+/// D711). The bench of `http`, the largest of them, was cut in two when its
+/// module passed 200 000 lines, and its forms of the client read 0.3 to
+/// 0.5 % slower than with the compiler of reference, which compiled it
+/// whole. The server of the measures of `http` with it.
+#[test]
+fn the_programs_of_the_measures_are_compiled_whole() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let d = dir("parts_whole");
+    for src in ["bench/primitives/http.isc", "bench/http_servers/hello.isc"] {
+        let made = build(&root.join(src), &d.join("program"), &[]);
+        assert!(!made.contains("module cut into"), "{}: cut into parts (split::WHOLE_LINES): {}", src, made);
+    }
+}
+
 #[test]
 fn the_parts_kept_by_the_object_cache() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

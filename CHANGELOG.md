@@ -11,6 +11,17 @@
   of `http` 0.2 to 1.4 % shorter (`get.small` 0.4 and 0.65 % over 12
   orders and over 16 places of its stack, `request.post` 0.2 and 1.4 %)
   (D779).
+- A program no longer writes 32 KiB of memory the first time one of its
+  loops counts the threads (the shares of the pool of threads, zero
+  already): 8 pages and as many page faults fewer in every program that
+  has a loop, and the first exchange of a client of `http` 31 us for 39
+  (D781).
+- A program whose functions make fewer than 300 000 lines of LLVM IR is
+  compiled whole; the line was 200 000, and a program that uses both the
+  client and the server of `http` had grown past it after 0.9.1: compiled
+  in two parts, its requests were 0.3 to 0.5 % slower and the reading of
+  a chunked body ran 1 % more instructions. Such a program takes 11.6 s
+  to compile for 6.6; larger ones are cut in parts as before (D781).
 
 ## 0.10.2 — 2026-12-04
 

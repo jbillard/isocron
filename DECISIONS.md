@@ -21545,3 +21545,119 @@ at fixed frequency: 4 threads 1.666 s -> 1.601 s, one thread 3.700 s ->
     what is left of `get.small` and `request.post` (+0.3 to +0.6 %), `net
     server.roundtrip.64` (+1.07 %, D776), `setTimeout` (+0.69 %) and
     `lookup` (+1.00 %).
+
+- D781: the forms of `http` and `net` left open by D778 to D780, taken by
+  what one round runs: two causes found and removed (a module of the
+  measures cut in two parts, 32 KiB written at the first count of the
+  threads); `setTimeout` the same instructions. 2026-12-05.
+  - Every function moved. D780: the orders of the linker gave the code
+    of the program one place. A compiler of trial on each side (each
+    function of the module, of the prelude too, in a section of its own
+    when a variable is set): the linker then shuffles the functions of the
+    program as those of the runtime (`nm`: `isc_fn_11`, `isc_fn_27`,
+    `isc.pre.kRefill`, `isc_sys_recv` elsewhere at each order). The bench
+    of `http`, 24 orders, 10 runs each, b035583 against D779: `get.small`
+    +0.27 % (0.10), `request.post` +0.47 % (0.11), `exchange.small`
+    +0.52 % (0.20); at the usual layouts in the same session +0.21 %
+    (0.12), +0.29 % (0.11) and +0.78 % (0.13). Not the place of the code
+    of the program alone.
+  - What a round runs, every instruction of 3 rounds stepped (gdb, the
+    programs of the bench as built): `exchange.small` 6410 instructions
+    with b035583 and 6217 with D779, 466 and 461 lines of 64 bytes of
+    code, 151 and 146 runs of lines, 35 and 37 pages, the same functions;
+    `get.small` 8168 and 7972, 621 and 619 lines; `request.post` 8809 and
+    8681, 678 and 683 lines. Less run, on as many lines.
+  - `exchange.small`, a cost paid once. Its counters alone in its
+    program over 12 orders (perf stat at 2000 and 12000 rounds): 3129 and
+    3092 cycles of the program a round, 17912 and 17912 of the kernel:
+    not slower a round; in the bench at 2000 rounds -0.46 % (0.22) for
+    +0.52 % at its 200. Its first round: 36.7 and 48.75 us (+12.0, 0.5).
+    The page faults of that round: 11 in `thread_count` of the runtime,
+    whose first call wrote the generation in the 256 shares of the pool
+    (D651; 256 lines of 128 bytes: 8 pages never touched), the value they
+    hold from the start (0: `parallel_for` counts the threads before it
+    publishes a job). Both runtimes have it; with b035583 every loop went
+    to the pool and the first came before the rounds, since D762 the first
+    count of the threads is in the first exchange. Removed: the shares are
+    written only when the generation is not 0 (crates/isc-runtime/src/
+    lib.rs). A program that counts its threads: 8 pages (32 KiB) and 7 or 8
+    page faults fewer (670 to 663), the first exchange 39 to 40 us down to
+    30 to 32.
+  - `exchange.chunked64` (+0.50 % (0.07), 23 of 24 orders), a module cut.
+    +679 instructions a round (68475 and 69154, perf stat), 14 more at
+    each of its 64 chunks in the function that reads them (240 for 226),
+    whose LLVM IR is the same with both compilers but one flag of a call:
+    its machine code reads a thread-local again at each chunk and keeps
+    more values on the stack. The module of the bench of `http`: 176 004
+    lines of bodies of functions with b035583, 247 042 now: past the
+    200 000 of D711 (`split::PART_LINES`, two parts of 100 000), so cut
+    in two parts compiled apart, where b035583 compiled it whole; a part
+    does not know what the functions of the other write. The program
+    compiled whole by the compiler of the commit (`ISC_SPLIT_LINES`):
+    68250 instructions a round, fewer than b035583.
+  - All the bench of `http` whole, 24 orders of all its functions, with
+    the runtime corrected: `get.small` +0.16 % (0.15), `request.post`
+    +0.09 % (0.13), `exchange.small` -0.50 % (0.17), `exchange.chunked64`
+    -0.04 % (0.09), `get.64k` -0.17 % (0.07), `message` -0.18 % (0.24),
+    `header` -0.61 % (0.31), `text.1k` -1.40 % (0.16), `serve.pipelined`
+    -10.85 % and `serve.action.pipelined` -10.82 % (-10.5 % cut); cut, in
+    the same protocol, `get.small` +0.48 % (0.11) and +0.55 % (0.14),
+    `request.post` +0.34 % (0.11) and +0.58 % (0.12), `exchange.chunked64`
+    +0.25 % (0.09) and +0.32 % (0.08). The cut was the rest of the gap of
+    the forms of the client.
+  - The rule of D711 put back: the programs of the measures are compiled
+    whole. A module is cut from `split::WHOLE_LINES` lines of bodies
+    (300 000: the first count of parts of 100 000 above the largest
+    program of the measures), in parts of 100 000 as before (the large
+    programs of isocron-ui: unchanged); with `ISC_SPLIT_LINES`, from two
+    parts as before (the tests). What it costs: the bench of `http` 6.6 s
+    of compilation to 11.6 (a program that uses the client and the server
+    of `http` and has fewer than 300 000 lines). Test
+    `the_programs_of_the_measures_are_compiled_whole` (parts.rs: the bench
+    of `http` and the server of the measures; it fails with the compiler
+    before this change: "module cut into 2 parts"): the next time the
+    library grows past the line, a test says it, not a sweep.
+  - Tried for `get.small` and `request.post` before the cut was found, and
+    ruled out by a measure each: the threads of the program (one clone at
+    its start with both); a table of translations emptied each round (no
+    `munmap`, the same 5 calls of the system a round); a cost paid once
+    (no page fault in their 200 rounds in the bench, the instructions a
+    round the same from 500 to 62500 rounds); the vectors of 512 bits
+    (with headers the client runs 13 broadcasts into `zmm4` to `zmm16`
+    before the loop of `requestFault`, hoisted by LLVM out of the test of
+    the bytes of a name; a program of control in C, the round of
+    `get.small` with those 13 instructions before its send: -0.15 %
+    (0.20), with `zmm16` left written -0.06 % (0.19): no cost); where the
+    system puts the server of the bench (pinned on another core: the
+    same gaps). Their counters alone in their programs over 12 orders:
+    196 and 128 instructions fewer a round, the cycles of the program
+    +184 (153) and +87 (145), of the kernel, 91 % of the round, +356
+    (192) and +210 (312): no counter of 28 beyond twice its error in both.
+  - The bench of `net`, 16 orders, 8 runs, 2000 rounds, the runtime
+    corrected (its module 68 205 lines: whole with both): all functions
+    shuffled and at the usual layouts, `server.roundtrip.64` -0.18 %
+    (0.21) and +0.08 % (0.25), `lookup` -0.15 % (0.21) and +0.06 % (0.12),
+    `listen.close` +0.16 % (0.39) and +0.66 % (0.36), `server.conn`
+    -2.87 % and -2.63 %; `setTimeout` +0.57 % (0.09) and +0.65 % (0.08).
+  - `setTimeout`: 76 instructions a round with both compilers (perf
+    stat: 75.99 and 76.01; 2103 and 2108 of the kernel), the same
+    instruction for instruction (stepped) but the offsets of 4 slots of
+    the frame of `main` of the bench (0x200 to 0x260, 0x320 to 0x300,
+    0x400 to 0x700, 0xd0 to 0x108) and 9 lines of code for 8: 2.6 ns of
+    430, the same code, the place of its slots in a frame that holds
+    every form of the bench. Not a matter of the code generated.
+  - With the compiler of the commit as it builds the bench (the module
+    whole, the usual layouts: one place of the code of the program, D780),
+    24 orders, 10 runs each, against b035583: `get.small` +0.23 % (0.13),
+    `request.post` +0.28 % (0.13), `exchange.small` -0.21 % (0.17),
+    `exchange.chunked64` -0.01 % (0.09), `get.64k` -0.14 % (0.06),
+    `message` -0.57 % (0.22), `header` -0.04 % (0.40), `text.1k` -1.41 %
+    (0.08), `serve.pipelined` -10.98 %, `serve.action.pipelined` -10.56 %.
+  - Point 6 of the goal of D743 after this decision. Over the orders of
+    all their functions no form of the bench of `http` is slower than
+    with b035583 (`get.small` +0.16 % (0.15), `request.post` +0.09 %
+    (0.13), the others under 0); `exchange.small` and `exchange.chunked64`
+    not slower at the usual layouts either; of `net`,
+    `server.roundtrip.64` and `lookup` not slower, `setTimeout` the same
+    instructions. What D778 to D780 had left open is closed by a cause
+    removed or by the code shown the same.
